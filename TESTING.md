@@ -1,0 +1,87 @@
+# Testing and physical validation
+
+## Automated verification
+
+With JDK 17 and Android SDK 36 configured, run:
+
+```bash
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+The JVM suite covers FTMS feature/range parsing, complete and fragmented telemetry, command encoding, response correlation, exact treadmill fingerprinting, session-bound control grants, safe Start ordering, STOP pre-emption, repeat Start, repeated WNR speed changes, timeout recovery locking, countdown versus authoritative Running state, and locally calculated session totals.
+
+An emulator can validate layout, permissions, navigation, export, and lifecycle behaviour. It cannot validate Android GATT timing or physical motion.
+
+## Completed physical validation
+
+The supervised 11 August 2026 proof run conclusively established this sequence on the owner's unit:
+
+1. Request Control `00` succeeded with `80 00 01`.
+2. Set Target Speed `02 64 00` succeeded with `80 02 01`.
+3. Start `07` succeeded with `80 07 01`.
+4. Fitness Machine Status reported Started and Treadmill Data reported 1.0 km/h.
+5. STOP `08 01` succeeded with `80 08 01`.
+6. Telemetry decelerated through 0.8, 0.7, 0.5, 0.4, 0.2, and 0.0 km/h; status reported Stopped and training returned to Idle.
+7. A redundant STOP while idle also succeeded.
+
+The private source capture is `mobvoi-ble-report-20260811-164522.json`. It is not committed because it also contains identifiers and advertisements from nearby Bluetooth devices. Its relevant command/state evidence is transcribed in [PROTOCOL_NOTES.md](PROTOCOL_NOTES.md).
+
+## Version 0.4.0 beta acceptance run
+
+The remaining hardware acceptance item is the everyday speed-adjustment and repeat-Start workflow. The target-speed opcode and Write Without Response/indication transport are physically proven at 1.0 km/h; this short run verifies the production UI and repeated targets without testing the 6.0 km/h ceiling.
+
+Preparation:
+
+- Clear the area and use the treadmill as normal.
+- Keep the physical power switch immediately reachable.
+- Keep the phone awake and close to the treadmill.
+- Stop if the connected device panel does not show the verified `Mobvoi WTM` identity.
+
+Procedure:
+
+1. Install version 0.4.0 and connect through the main screen.
+2. Wait for **Treadmill ready**.
+3. Tap **START AT 1.0 KM/H**, confirm Start, and wait for **RUNNING**.
+4. Tap **+ 0.5** once and confirm the treadmill/display reaches 1.5 km/h.
+5. Tap **+ 0.5** again and confirm 2.0 km/h.
+6. Tap **− 0.5** and confirm 1.5 km/h.
+7. Tap **STOP TREADMILL** and wait for the app to return to **STOPPED**.
+8. Confirm the phone-calculated time and estimated distance are non-zero and plausible.
+9. Start again in the same Bluetooth connection, wait for **RUNNING**, then tap STOP.
+10. Open **Tools**, export the complete report, and retain it privately with the build record.
+
+Expected command history:
+
+```text
+00
+02 64 00, 07
+02 96 00
+02 C8 00
+02 96 00
+08 01
+02 64 00, 07
+08 01
+```
+
+Every command must use the captured firmware's Write Without Response mode, and each must receive its correlated successful Control Point indication before the next motion command.
+
+## Layout acceptance
+
+Check both light and dark theme at:
+
+- 320 dp portrait width.
+- Short landscape height.
+- 200% font scale.
+- A deliberately long device name.
+
+The independent connected-device panel must wrap without clipping the state, device name, or Bluetooth address. The main controls must remain reachable by scrolling, and whenever motion may be active the emergency STOP bar must stay fixed directly below the device panel rather than scrolling off-screen.
+
+## Safety and failure expectations
+
+- Start is never automatic and always resets the target to 1.0 km/h before opcode `07`.
+- The ± buttons stay disabled until Fitness Machine Status reports Started; an early 1.0 telemetry packet during countdown is insufficient.
+- STOP becomes available before either motion-stage Start command and remains available after control loss or an ambiguous response.
+- A target/Start timeout locks further Start and speed commands until reconnect, but does not lock STOP.
+- STOP acknowledgement means the command was accepted, not that the belt is stationary. Normal completion needs a fresh Stopped status plus post-STOP 0.0 telemetry.
+- If Bluetooth STOP fails or the connection is lost while motion is possible, use the physical switch immediately.
+- A different address, firmware value, characteristic layout/property, fingerprint value, or missing subscription keeps all motor controls locked.

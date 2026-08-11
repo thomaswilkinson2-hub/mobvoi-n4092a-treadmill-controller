@@ -1,0 +1,41 @@
+name: Compatibility evidence
+description: Propose investigation of another N4092A unit without requesting blind motor probing.
+title: "[Compatibility]: "
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This release controls only the development treadmill's exact fingerprint. A new profile requires passive evidence and a separately reviewed supervised plan. Do not send guessed commands.
+
+  - type: input
+    id: physical_model
+    attributes:
+      label: Exact model on the physical label
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: App version used for diagnostics
+    validations:
+      required: true
+
+  - type: textarea
+    id: differences
+    attributes:
+      label: Observed behaviour and fingerprint differences
+      description: Summarise values rather than pasting an unredacted report.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: acknowledgement
+    attributes:
+      label: Evidence and privacy
+      options:
+        - label: I understand this issue does not authorize blind or unattended motor-command testing.
+          required: true
+        - label: I reviewed/redacted any attached report, including unrelated nearby Bluetooth devices.
+          required: true

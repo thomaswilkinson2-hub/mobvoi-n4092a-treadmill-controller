@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller?include_prereleases)](https://github.com/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller/releases)
 [![License](https://img.shields.io/github/license/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller)](LICENSE)
 
-An unofficial, safety-conscious Android Bluetooth remote for one verified Mobvoi Home N4092A walking treadmill. It provides a clear Start/STOP control, 0.5 km/h speed steps, live speed, and phone-calculated session time and distance.
+An unofficial, safety-conscious Android Bluetooth remote for one verified Mobvoi Home N4092A walking treadmill. It provides a clear Start/STOP control, 0.5 km/h speed steps, live speed, measured treadmill steps, session totals, and optional Health Connect export.
 
 <img src="docs/images/controller-home.png" width="360" alt="N4092A Treadmill Remote home screen with a separate readable connection panel and Find Treadmill button">
 
@@ -12,9 +12,9 @@ An unofficial, safety-conscious Android Bluetooth remote for one verified Mobvoi
 
 ## Current release status
 
-Version **0.4.3 beta** is intentionally fail-closed and currently unlocks motor commands only for the single treadmill fingerprint used during development. It is not a general N4092A controller.
+Version **0.5.0 beta** is intentionally fail-closed and currently unlocks motor commands only for the single treadmill fingerprint used during development. It is not a general N4092A controller.
 
-The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, stopped state, and corrected reconnect/recontrol path were physically proven on the owner's treadmill. Version 0.4.3 removes a duplicate in-page STOP button while retaining the fixed emergency STOP bar. The detailed 1.5/2.0 km/h acceptance run is still listed in [TESTING.md](TESTING.md), so the GitHub release remains a pre-release rather than a stable release.
+The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, stopped state, corrected reconnect/recontrol path, and measured step counter were physically proven on the owner's treadmill. Version 0.5.0 adds optional write-only Health Connect export and places the sole STOP centrally in the main controller. The detailed 1.5/2.0 km/h and Health Connect consumer acceptance runs remain in [TESTING.md](TESTING.md), so this remains a pre-release.
 
 ## What it does
 
@@ -25,7 +25,8 @@ The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, sto
 - Re-acquires control after a disconnect while the verified treadmill is already running, then aligns the controls to its freshly observed speed.
 - Keeps STOP available during Starting, Running, speed changes, control ambiguity, and recovery states.
 - Waits for fresh stopped status plus zero-speed telemetry before declaring a normal stop complete.
-- Calculates session time and estimated distance on the phone because the treadmill returned zero for its own counters.
+- Shows treadmill-measured steps and validated treadmill distance when available, with phone-estimated distance as an on-screen fallback.
+- Optionally writes a completed walking workout, treadmill-measured steps, and validated treadmill distance to Health Connect after a fully observed, confirmed stop.
 - Keeps BLE scanning, GATT inspection, packet logging, and JSON export under **Tools**.
 
 There is no Internet permission, account, cloud service, advertising, analytics, background start, scheduled start, or external remote-start intent. The app makes a best-effort to keep its Bluetooth connection while it is in the background, but it does not run a foreground service and Android may end the connection or app process. Reconnection recovery is therefore a safety feature, not a promise of an uninterrupted background connection.
@@ -48,8 +49,8 @@ The address is a unique identifier for the development treadmill and is delibera
 
 ## Download and install
 
-1. Open the [v0.4.3 GitHub release](https://github.com/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller/releases/tag/v0.4.3).
-2. Download `mobvoi-n4092a-treadmill-controller-v0.4.3.apk` and `SHA256SUMS.txt`.
+1. Open the [v0.5.0 GitHub release](https://github.com/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller/releases/tag/v0.5.0).
+2. Download `mobvoi-n4092a-treadmill-controller-v0.5.0.apk` and `SHA256SUMS.txt`.
 3. On Android, allow your browser or file manager to install unknown apps when prompted, then open the APK.
 4. Android may show a Play Protect warning because this independently distributed app is not from Google Play. Review this repository and checksum before proceeding.
 
@@ -71,23 +72,25 @@ The release notes publish both the APK checksum and signing-certificate SHA-256 
 4. Wait for **Treadmill ready**.
 5. Tap **Start at 1.0 km/h**, read the confirmation, and tap **Start**.
 6. Wait until the app shows **RUNNING** before using **− 0.5** or **+ 0.5**.
-7. Tap the fixed **STOP** button and wait for the app to confirm stopped status and 0.0 km/h.
+7. Tap the large red **STOP TREADMILL** button in the central controller and wait for stopped status plus 0.0 km/h.
 
 If the app is backgrounded, Android may keep the Bluetooth link, but this is best-effort because the app does not use a foreground service. If the link is lost while the treadmill is running, return to the app and reconnect to the same verified device. The app must obtain a fresh Request Control grant, confirm current-session running/manual-mode evidence, and align the displayed target to the freshly observed speed before enabling −/+; it never sends Start or replays the previous target automatically. STOP remains the priority control whenever motion may be active.
 
 If reconnection does not reach the recovered-running state, a procedure times out, or STOP is not visibly effective, use the treadmill's physical switch immediately. Do not stop and restart the belt merely to satisfy the app.
 
-## Phone-calculated session estimates
+## Session measurements
 
-The treadmill reported zero for elapsed time and distance during the proof run, so the main screen does not trust those counters. Local session time starts only when authoritative FTMS Machine Status reports Running, pauses on Pause, includes the deceleration period, and freezes on Stopped or disconnect. Estimated distance integrates the observed speed against a monotonic phone clock.
+Session time starts only when authoritative FTMS Machine Status reports Running, pauses on Pause, includes deceleration, and freezes on Stopped or disconnect. The first loaded walking capture proved that the treadmill's standard distance field advances; the app uses a monotonic validated delta when available. Its phone-integrated estimate remains an on-screen fallback and is never written to Health Connect as measured distance.
 
 These are in-memory convenience estimates, not treadmill-certified measurements or workout history. They can reset when a new confirmed run begins or the app process ends.
 
-## Steps and health-app export
+## Measured steps and Health Connect
 
-Version 0.4.3 does not invent a step count from distance or write health records. The treadmill advertises Step Count support, and its 17-byte live-data packet contains a three-byte non-standard extension that remained zero during the protocol runs. A short walk with a manually counted number of steps is needed to determine whether that extension contains the treadmill's real counter.
+The supervised 50-step capture proved that bytes 14–15 of this verified N4092A's 17-byte Treadmill Data packet are a little-endian treadmill step counter: the baseline was 2 and later reached 52 exactly after 50 counted steps. The parser remains locked behind the exact-device fingerprint and rejects resets or implausible jumps; it is not treated as generic FTMS.
 
-If measured steps are proven, a future opt-in Health Connect export can record a completed walking session, distance, and measured steps. Until then, phone-calculated distance remains clearly labelled as an estimate and no health app receives potentially misleading or duplicate steps.
+Health Connect is optional and requires Android 9 or later with Google Play services. The app requests only write permissions for Exercise, Steps, and Distance; it never reads health history. After a run started by this app, observed through authoritative Running, and ended by a confirmed STOP, one Walking exercise plus positive measured steps and positive validated treadmill distance are written atomically. Interrupted/reconnected tails, missing values, and zero values are omitted. A durable on-device retry queue and stable IDs keep multiple pending workouts safe without duplicate records.
+
+Whether another app displays those records depends on that app's Health Connect support and data-source settings. Verify the result in Health Connect first; import into Huawei Health is not promised by this project.
 
 ## How this was built
 

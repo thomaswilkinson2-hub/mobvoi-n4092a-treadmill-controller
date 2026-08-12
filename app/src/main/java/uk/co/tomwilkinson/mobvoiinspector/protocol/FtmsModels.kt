@@ -36,6 +36,12 @@ data class TreadmillData(
     val remainingSeconds: Int? = null,
     val forceOnBeltNewtons: Int? = null,
     val powerOutputWatts: Int? = null,
+    /**
+     * Raw, treadmill-lifetime/session-local counter observed in the verified N4092A's
+     * vendor extension. This is deliberately not treated as a generic FTMS field: bit 13
+     * of Treadmill Data is reserved by FTMS and other machines may use it differently.
+     */
+    val n4092aRawStepCount: Int? = null,
 )
 
 data class FtmsControlPointResponse(

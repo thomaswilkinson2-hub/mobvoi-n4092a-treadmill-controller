@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.health.connect.client.PermissionController
 import uk.co.tomwilkinson.mobvoiinspector.ble.BlePermissions
 import uk.co.tomwilkinson.mobvoiinspector.data.ExportedBleFile
 import uk.co.tomwilkinson.mobvoiinspector.ui.MobvoiInspectorApp
@@ -40,12 +41,18 @@ class MainActivity : ComponentActivity() {
                 ) {
                     permissionsGranted = hasBlePermissions(this)
                 }
+                val healthConnectPermissionLauncher = rememberLauncherForActivityResult(
+                    PermissionController.createRequestPermissionResultContract(),
+                ) { grantedPermissions ->
+                    appViewModel.onHealthConnectPermissionResult(grantedPermissions)
+                }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             permissionsGranted = hasBlePermissions(this@MainActivity)
+                            appViewModel.refreshHealthConnect()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -63,6 +70,17 @@ class MainActivity : ComponentActivity() {
                                 Uri.parse("package:$packageName"),
                             ),
                         )
+                    },
+                    onRequestHealthConnectPermissions = {
+                        healthConnectPermissionLauncher.launch(
+                            appViewModel.healthConnectRequiredPermissions,
+                        )
+                    },
+                    onOpenHealthConnect = {
+                        appViewModel.healthConnectManageDataIntent()?.let(::startActivity)
+                    },
+                    onInstallHealthConnect = {
+                        appViewModel.healthConnectInstallOrUpdateIntent()?.let(::startActivity)
                     },
                     onShareFile = { shareJson(this, it) },
                 )

@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -229,6 +230,35 @@ class FtmsProtocolTest {
             protocol.observeState().first { !it.motionDetected && it.machineStatusRunState == null }
         }
         assertEquals(null, reset.speedKmh)
+        protocol.close()
+    }
+
+    @Test
+    fun `N4092A raw steps are exposed only while the live fingerprint supplier verifies`() = runBlocking {
+        var verified = false
+        val transport = AcknowledgingTransport()
+        val protocol = FtmsProtocol(
+            transport = transport,
+            isVerifiedN4092aController = { verified },
+        )
+
+        transport.emitTelemetry(
+            hex("84 24 64 00 11 00 00 01 00 00 00 00 3F 00 32 00 00"),
+        )
+        val opaque = withTimeout(1_000) {
+            protocol.observeState().first { it.speedKmh == 1.0 }
+        }
+        assertNull(opaque.n4092aRawStepCount)
+
+        verified = true
+        transport.emitTelemetry(
+            hex("84 24 64 00 12 00 00 01 00 00 00 00 42 00 35 00 00"),
+        )
+        val decoded = withTimeout(1_000) {
+            protocol.observeState().first { it.n4092aRawStepCount == 53 }
+        }
+
+        assertEquals(53, decoded.n4092aRawStepCount)
         protocol.close()
     }
 

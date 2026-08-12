@@ -1,6 +1,6 @@
 # Mobvoi N4092A protocol evidence
 
-Evidence date: 11 August 2026.
+Evidence dates: 11–12 August 2026.
 
 ## Conclusion
 
@@ -65,11 +65,17 @@ The production WNR controller path is enabled only when the current GATT session
 
 The model/manufacturer BLE strings themselves are placeholders, so the N4092A model designation comes from the owner's physical label and isolated device context. The unusually strict fingerprint prevents a related or changed Mobvoi product from inheriting this owner-unit exception.
 
-## Telemetry caveats and local estimates
+## Telemetry, measured steps, and local estimates
 
 The treadmill reports target speed 1.0 km/h during its normal countdown, roughly 3.5 seconds before the authoritative Started status. Positive Treadmill Data therefore means motion may be possible and exposes STOP, but it does not enable speed changes. Only Fitness Machine Status opcode `04` promotes the controller to Running.
 
-During the unloaded proof run, elapsed time, total distance, and energy stayed at zero. The 17-byte Treadmill Data packet also sets reserved flag bit 13 and contains three trailing bytes outside the standard fields. The controller retains those raw values only in diagnostics. Its main screen separately calculates session time from authoritative Running/Paused/Stopped status and estimates distance by integrating observed speed against a monotonic phone clock.
+During the unloaded proof run, elapsed time, total distance, energy, and the non-standard three-byte extension stayed at zero. The 12 August loaded walk proved that the standard FTMS distance and elapsed-time fields advance during use and that the extension carries steps for this verified controller.
+
+In private capture `mobvoi-ble-report-20260812-113641.json`, all 165 Treadmill Data packets were 17 bytes with flags `0x2484`. Standard fields ended at offset 13. Bytes 14–15 formed a monotonic UInt16 little-endian counter through every integer from 0 to 53; byte 16 remained zero. At the manual-count baseline the raw counter was 2, and after exactly 50 counted footfalls it was 52. It reached 53 after one extra footfall before export. The feature value also advertises Step Count support.
+
+Because FTMS assigns no standard Treadmill Data step field and bit 13 is reserved, this remains an N4092A vendor extension. Decoding requires the full production fingerprint, bit 13, and exactly three trailing bytes. Session totals use monotonic deltas; a decrease or physically implausible forward jump invalidates the metric. The same rules validate treadmill distance. The phone integrates observed speed for on-screen fallback only; estimated distance is not written as measured Health Connect data.
+
+Health export is armed only after this app successfully completes its explicit Start sequence, then begins on the authoritative Running event. Reconnected, interrupted, console-started, or pause-resume tail sessions therefore cannot be written as full workouts.
 
 ## Production safety invariants
 

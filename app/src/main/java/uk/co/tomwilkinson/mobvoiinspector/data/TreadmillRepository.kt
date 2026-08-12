@@ -9,6 +9,7 @@ import uk.co.tomwilkinson.mobvoiinspector.ble.PacketDirection
 import uk.co.tomwilkinson.mobvoiinspector.protocol.FtmsCommands
 import uk.co.tomwilkinson.mobvoiinspector.protocol.FtmsProtocol
 import uk.co.tomwilkinson.mobvoiinspector.protocol.FtmsUuids
+import uk.co.tomwilkinson.mobvoiinspector.protocol.CompletedWorkoutSnapshot
 import uk.co.tomwilkinson.mobvoiinspector.protocol.ProtocolAnalysis
 import uk.co.tomwilkinson.mobvoiinspector.protocol.ProtocolDetector
 import uk.co.tomwilkinson.mobvoiinspector.protocol.TreadmillState
@@ -70,7 +71,6 @@ class TreadmillRepository(private val context: Context) {
     val logger = BleLogger()
     val scanner = BleScanner(context, logger)
     val connection = BleConnectionManager(context, logger)
-    private val ftmsProtocol = FtmsProtocol(connection)
 
     val protocolAnalysis: StateFlow<ProtocolAnalysis> = connection.gattState
         .map(ProtocolDetector::analyse)
@@ -80,10 +80,26 @@ class TreadmillRepository(private val context: Context) {
             ProtocolDetector.analyse(connection.gattState.value),
         )
 
+    private val ftmsProtocol = FtmsProtocol(
+        connection,
+        isVerifiedN4092aController = {
+            protocolAnalysis.value.productionControllerReady
+        },
+    )
+
     val treadmillState: StateFlow<TreadmillState> = ftmsProtocol.observeState()
         .stateIn(scope, SharingStarted.Eagerly, TreadmillState())
 
     val localSessionStats = ftmsProtocol.localSessionStats
+
+    private val _completedWorkoutReady = MutableStateFlow<CompletedWorkoutSnapshot?>(null)
+    /**
+     * A workout appears here only after this app's STOP is accepted and fresh machine-status
+     * plus zero-speed evidence confirm that the belt has stopped. Interrupted sessions and a
+     * manual dismissal never become health records.
+     */
+    val completedWorkoutReady: StateFlow<CompletedWorkoutSnapshot?> =
+        _completedWorkoutReady.asStateFlow()
 
     private val _controlUiState = MutableStateFlow(ControlUiState())
     val controlUiState: StateFlow<ControlUiState> = _controlUiState.asStateFlow()
@@ -583,6 +599,12 @@ class TreadmillRepository(private val context: Context) {
         val zeroSpeedIsFresh = treadmill.speedKmh != null && treadmill.speedKmh <= 0.0 &&
             (treadmill.telemetryTimestampEpochMs ?: Long.MIN_VALUE) >= requestedAt
         if (!stoppedStatusIsFresh || !zeroSpeedIsFresh) return
+
+        localSessionStats.value.completedWorkout?.let { completed ->
+            if (_completedWorkoutReady.value?.workoutId != completed.workoutId) {
+                _completedWorkoutReady.value = completed
+            }
+        }
 
         val recoveryRequired = _controlUiState.value.recoveryRequired
         _controlUiState.value = _controlUiState.value.copy(

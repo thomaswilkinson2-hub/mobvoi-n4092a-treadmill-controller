@@ -17,6 +17,8 @@ data class TreadmillState(
     val distanceKm: Double? = null,
     val caloriesKcal: Int? = null,
     val heartRateBpm: Int? = null,
+    /** Raw vendor counter; use LocalSessionStats.measuredSteps for a session-safe delta. */
+    val n4092aRawStepCount: Int? = null,
     val runState: TreadmillRunState = TreadmillRunState.UNKNOWN,
     val motionDetected: Boolean = false,
     val telemetryTimestampEpochMs: Long? = null,

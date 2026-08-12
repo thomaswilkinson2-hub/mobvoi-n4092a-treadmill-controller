@@ -75,6 +75,43 @@ class FtmsParserTest {
         assertNull(parsed.powerOutputWatts)
     }
 
+    @Test
+    fun `verified N4092A extension decodes the measured raw step counter`() {
+        val parsed = FtmsParser.parseTreadmillData(
+            hex("84 24 64 00 12 00 00 01 00 00 00 00 42 00 35 00 00"),
+            verifiedN4092a = true,
+        )
+
+        assertEquals(1.0, parsed.instantaneousSpeedKmh!!, 0.0001)
+        assertEquals(0.018, parsed.totalDistanceKm!!, 0.0001)
+        assertEquals(66, parsed.elapsedSeconds)
+        assertEquals(53, parsed.n4092aRawStepCount)
+    }
+
+    @Test
+    fun `N4092A extension remains opaque without explicit fingerprint verification`() {
+        val parsed = FtmsParser.parseTreadmillData(
+            hex("84 24 64 00 12 00 00 01 00 00 00 00 42 00 35 00 00"),
+        )
+
+        assertNull(parsed.n4092aRawStepCount)
+    }
+
+    @Test
+    fun `reserved bit and exact extension length are both required for N4092A steps`() {
+        val reservedBitMissing = FtmsParser.parseTreadmillData(
+            hex("84 04 64 00 12 00 00 01 00 00 00 00 42 00 35 00 00"),
+            verifiedN4092a = true,
+        )
+        val extensionLengthWrong = FtmsParser.parseTreadmillData(
+            hex("84 24 64 00 12 00 00 01 00 00 00 00 42 00 35 00"),
+            verifiedN4092a = true,
+        )
+
+        assertNull(reservedBitMissing.n4092aRawStepCount)
+        assertNull(extensionLengthWrong.n4092aRawStepCount)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `truncated record is rejected rather than silently shifted`() {
         FtmsParser.parseTreadmillData(hex("84 05 FA 00 D2"))

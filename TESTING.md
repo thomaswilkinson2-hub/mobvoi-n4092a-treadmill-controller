@@ -8,7 +8,7 @@ With JDK 17 and Android SDK 36 configured, run:
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-The JVM suite covers FTMS feature/range parsing, complete and fragmented telemetry, command encoding, response correlation, exact treadmill fingerprinting, session-bound control grants, safe Start ordering, STOP pre-emption, repeat Start, repeated WNR speed changes, timeout recovery locking, countdown versus authoritative Running state, reconnect-while-running adoption and target alignment, and locally calculated session totals.
+The JVM suite covers FTMS parsing and commands, exact fingerprinting, session-bound grants, safe Start/STOP ordering, timeout locks, reconnect adoption, measured step/distance validation, full-session Health export eligibility, Health Connect records, permission changes, durable retry, and de-duplication.
 
 An emulator can validate layout, permissions, navigation, export, and lifecycle behaviour. It cannot validate Android GATT timing or physical motion.
 
@@ -46,7 +46,7 @@ Procedure:
 5. Wait for the app to adopt the current running session from fresh running/manual-mode evidence and live telemetry. Confirm its target is aligned to the current 1.5 km/h reading before either speed button becomes available.
 6. Tap **+ 0.5** once and confirm the treadmill/display reaches 2.0 km/h.
 7. Tap **− 0.5** once and confirm the treadmill/display returns to 1.5 km/h.
-8. Tap the fixed **STOP** button and wait for fresh Stopped status plus post-STOP 0.0 km/h telemetry.
+8. Tap the central **STOP TREADMILL** button and wait for fresh Stopped status plus post-STOP 0.0 km/h telemetry.
 9. Open **Tools**, export the complete report, and retain it privately with the build record.
 
 Expected post-reconnect command history:
@@ -79,7 +79,7 @@ Procedure:
 4. Tap **+ 0.5** once and confirm the treadmill/display reaches 1.5 km/h.
 5. Tap **+ 0.5** again and confirm 2.0 km/h.
 6. Tap **− 0.5** and confirm 1.5 km/h.
-7. Tap the fixed **STOP** button and wait for the app to return to **STOPPED**.
+7. Tap the central **STOP TREADMILL** button and wait for the app to return to **STOPPED**.
 8. Confirm the phone-calculated time and estimated distance are non-zero and plausible.
 9. Start again in the same Bluetooth connection, wait for **RUNNING**, then tap STOP.
 10. Open **Tools**, export the complete report, and retain it privately with the build record.
@@ -99,16 +99,31 @@ Expected command history:
 
 Every command must use the captured firmware's Write Without Response mode, and each must receive its correlated successful Control Point indication before the next motion command.
 
-## Step-count field investigation
+## Completed measured-step proof
 
-This is evidence gathering, not a released step feature. The treadmill advertises Step Count support, while its observed 17-byte Treadmill Data packets contain three non-standard trailing bytes that stayed zero during the protocol runs.
+The supervised 12 August 2026 walk proved the extension on the owner's treadmill:
 
-1. Start a normal supervised walk at 1.0 km/h and wait for **RUNNING**.
-2. Count exactly 50 ordinary footfalls while carrying on walking; each foot contact is one step.
-3. Open **Tools** and export the complete report while the belt is still moving, then STOP normally.
-4. Keep the report private because it contains Bluetooth identifiers from nearby devices.
+1. The two-byte little-endian value at packet offsets 14–15 began at 2.
+2. After exactly 50 counted footfalls it reached 52.
+3. It reached 53 after one additional footfall before export.
+4. Every observed value from 0 through 53 was monotonic; the third extension byte stayed 0.
 
-The candidate field is accepted only if its two-byte value rises by approximately the counted amount across the walking interval, remains monotonic, and behaves consistently in a second session. Until that is proven, the app must not label these bytes as measured steps or write them to a health service.
+The private capture is `mobvoi-ble-report-20260812-113641.json`; it is not committed because it contains nearby-device identifiers. Production decoding requires the exact fingerprint, reserved bit 13, and exactly three extension bytes. A counter decrease or implausible jump invalidates Health export.
+
+## Health Connect acceptance
+
+Use Android 9 or later with Health Connect available. Complete these settings steps only while the belt is stopped.
+
+1. Tap **CONNECT** in the Health Connect card and grant Exercise, Steps, and Distance write access.
+2. Confirm the app requests no read permissions.
+3. Run from fresh 0.0 telemetry, count at least 50 steps, then tap **STOP TREADMILL**.
+4. Wait for fresh Stopped status and 0.0 telemetry; confirm the app reports the workout saved.
+5. In Health Connect, verify one Walking exercise with matching times, measured steps, and treadmill distance. A zero or missing metric must be absent.
+6. Relaunch or retry repeatedly and confirm no duplicate workout appears.
+7. Revoke a permission before a completed run, confirm the pending workout is retained, re-grant, then tap **RETRY SAVE**.
+8. Reconnect while already running, then STOP; confirm the partial reattached tail is not exported.
+9. Tap **UNLINK** and confirm future walks are not written. Delete existing records separately in Health Connect if desired.
+10. If testing OHealth, enable its Health Connect access and see whether that installed version imports Walking/Steps/Distance. Downstream display is consumer-specific and not guaranteed.
 
 ## Layout acceptance
 
@@ -119,7 +134,7 @@ Check both light and dark theme at:
 - 200% font scale.
 - A deliberately long device name.
 
-The independent connected-device panel must wrap without clipping the state, device name, or Bluetooth address. The main controls must remain reachable by scrolling. Whenever motion may be active, exactly one STOP button must be shown in the emergency bar fixed directly below the device panel rather than scrolling off-screen; when stopped, the in-page Start button must remain available after fresh stationary evidence.
+The device panel must wrap without clipping. Whenever motion may be active, exactly one large red STOP must remain pinned at the top of the central controller above scrollable speed/statistics content; the rejected pink warning header must not return. Tools and Health Connect actions must be hidden during motion. When stopped, one central Start button is enabled only after fresh stationary evidence.
 
 ## Safety and failure expectations
 

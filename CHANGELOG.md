@@ -10,7 +10,7 @@ Single-STOP interface cleanup.
 
 - Removed the duplicate large STOP button from the scrolling controller content while the treadmill may be moving.
 - Retained the fixed emergency STOP bar directly below the connected-device panel, including its assertive accessibility announcement and physical-stop confirmation flow.
-- The large in-page primary control is now Start-only and appears only when the treadmill has fresh stationary evidence.
+- The large in-page primary control is now Start-only and is enabled only when the treadmill has fresh stationary evidence.
 
 ### Validation status
 

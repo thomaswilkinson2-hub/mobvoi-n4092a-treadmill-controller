@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.3] - 2026-08-12
+
+Single-STOP interface cleanup.
+
+### Changed
+
+- Removed the duplicate large STOP button from the scrolling controller content while the treadmill may be moving.
+- Retained the fixed emergency STOP bar directly below the connected-device panel, including its assertive accessibility announcement and physical-stop confirmation flow.
+- The large in-page primary control is now Start-only and is enabled only when the treadmill has fresh stationary evidence.
+
+### Validation status
+
+- The owner physically confirmed that 0.4.2 can reconnect to the already-running treadmill and restore control without a power cycle.
+- Automated unit tests, lint, and the debug build pass after the UI cleanup.
+- Detailed 1.5/2.0 km/h production-flow acceptance remains pending.
+
 ## [0.4.2] - 2026-08-12
 
 Running-reconnect fingerprint correction.

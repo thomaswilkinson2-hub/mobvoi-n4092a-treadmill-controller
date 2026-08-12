@@ -28,6 +28,8 @@ class FtmsProtocol(
     private val controlPointTimeoutMs: Long = 30_000L,
     private val noResponseControlPointTimeoutMs: Long = 8_000L,
     private val elapsedRealtimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val currentEpochTimeMs: () -> Long = System::currentTimeMillis,
+    private val isVerifiedN4092aController: () -> Boolean = { false },
 ) : TreadmillProtocol {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val state = MutableStateFlow(TreadmillState())
@@ -65,13 +67,21 @@ class FtmsProtocol(
                         when {
                             packet.serviceUuid.equals(FtmsUuids.SERVICE, true) &&
                                 packet.characteristicUuid.equals(FtmsUuids.TREADMILL_DATA, true) -> {
-                                runCatching { FtmsParser.parseTreadmillData(packet.value) }
+                                runCatching {
+                                    FtmsParser.parseTreadmillData(
+                                        packet.value,
+                                        verifiedN4092a = runCatching(isVerifiedN4092aController)
+                                            .getOrDefault(false),
+                                    )
+                                }
                                     .mapCatching(treadmillDataAccumulator::accept)
                                     .onSuccess { data ->
                                         if (data != null) {
                                             _localSessionStats.value = sessionStatsAccumulator.onTelemetry(
-                                                data.instantaneousSpeedKmh,
-                                                elapsedRealtimeMs(),
+                                                observedSpeedKmh = data.instantaneousSpeedKmh,
+                                                nowMs = elapsedRealtimeMs(),
+                                                n4092aRawStepCount = data.n4092aRawStepCount,
+                                                reportedDistanceKm = data.totalDistanceKm,
                                             )
                                             state.value = FtmsParser.stateFrom(data, state.value).copy(
                                                 telemetryTimestampEpochMs = packet.timestampEpochMs,
@@ -101,8 +111,9 @@ class FtmsProtocol(
                                 val authoritativeState = opcode == 0x02 || opcode == 0x03 || opcode == 0x04
                                 if (authoritativeState) {
                                     _localSessionStats.value = sessionStatsAccumulator.onMachineStatus(
-                                        runState,
-                                        elapsedRealtimeMs(),
+                                        runState = runState,
+                                        nowMs = elapsedRealtimeMs(),
+                                        timestampEpochMs = packet.timestampEpochMs,
                                     )
                                 }
                                 state.value = state.value.copy(
@@ -131,7 +142,8 @@ class FtmsProtocol(
                     if (gatt.sessionId != observedSessionId) {
                         observedSessionId = gatt.sessionId
                         _localSessionStats.value = sessionStatsAccumulator.onDisconnected(
-                            elapsedRealtimeMs(),
+                            nowMs = elapsedRealtimeMs(),
+                            timestampEpochMs = currentEpochTimeMs(),
                         )
                         clearSessionScopedState()
                         treadmillDataAccumulator.reset()
@@ -142,7 +154,8 @@ class FtmsProtocol(
                         gatt.connectionState == GattConnectionState.DISCONNECTING
                     ) {
                         _localSessionStats.value = sessionStatsAccumulator.onDisconnected(
-                            elapsedRealtimeMs(),
+                            nowMs = elapsedRealtimeMs(),
+                            timestampEpochMs = currentEpochTimeMs(),
                         )
                         clearSessionScopedState()
                         treadmillDataAccumulator.reset()
@@ -237,7 +250,21 @@ class FtmsProtocol(
                     if (shouldAbortBeforeStart() || transport.gattState.value.sessionId != sessionId) {
                         Result.failure(StartCancelledException())
                     } else {
-                        executeNoResponseMotionCommand(FtmsCommands.startOrResume())
+                        val healthAttempt = stateMutex.withLock {
+                            sessionStatsAccumulator.captureLocalStartHealthAttempt()
+                        } ?: return@fold Result.failure(
+                            IllegalStateException(
+                                "The treadmill state changed before Start; wait for fresh stopped telemetry.",
+                            ),
+                        )
+                        val startResult = executeNoResponseMotionCommand(FtmsCommands.startOrResume())
+                        if (startResult.isSuccess) {
+                            stateMutex.withLock {
+                                _localSessionStats.value =
+                                    sessionStatsAccumulator.confirmLocalStartHealthAttempt(healthAttempt)
+                            }
+                        }
+                        startResult
                     }
                 }
             },
@@ -473,4 +500,5 @@ private fun TreadmillData.mergeWith(newer: TreadmillData): TreadmillData = Tread
     remainingSeconds = newer.remainingSeconds ?: remainingSeconds,
     forceOnBeltNewtons = newer.forceOnBeltNewtons ?: forceOnBeltNewtons,
     powerOutputWatts = newer.powerOutputWatts ?: powerOutputWatts,
+    n4092aRawStepCount = newer.n4092aRawStepCount ?: n4092aRawStepCount,
 )

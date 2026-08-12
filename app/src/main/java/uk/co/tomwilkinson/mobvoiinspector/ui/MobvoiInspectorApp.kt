@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -71,6 +70,9 @@ import uk.co.tomwilkinson.mobvoiinspector.data.ControlUiState
 import uk.co.tomwilkinson.mobvoiinspector.data.ControlOperation
 import uk.co.tomwilkinson.mobvoiinspector.data.ExportedBleFile
 import uk.co.tomwilkinson.mobvoiinspector.data.RemoteControlPolicy
+import uk.co.tomwilkinson.mobvoiinspector.health.HealthConnectAvailability
+import uk.co.tomwilkinson.mobvoiinspector.health.HealthConnectOperation
+import uk.co.tomwilkinson.mobvoiinspector.health.HealthConnectState
 import uk.co.tomwilkinson.mobvoiinspector.protocol.FtmsCommands
 import uk.co.tomwilkinson.mobvoiinspector.protocol.FtmsUuids
 import uk.co.tomwilkinson.mobvoiinspector.protocol.LocalSessionStats
@@ -93,6 +95,9 @@ fun MobvoiInspectorApp(
     permissionsGranted: Boolean,
     onRequestPermissions: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
+    onRequestHealthConnectPermissions: () -> Unit,
+    onOpenHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
     onShareFile: (ExportedBleFile) -> Unit,
 ) {
     val scan by viewModel.scanState.collectAsStateWithLifecycle()
@@ -102,6 +107,8 @@ fun MobvoiInspectorApp(
     val treadmill by viewModel.treadmillState.collectAsStateWithLifecycle()
     val localSessionStats by viewModel.localSessionStats.collectAsStateWithLifecycle()
     val control by viewModel.controlUiState.collectAsStateWithLifecycle()
+    val healthConnect by viewModel.healthConnectState.collectAsStateWithLifecycle()
+    val healthConnectLocalError by viewModel.healthConnectLocalError.collectAsStateWithLifecycle()
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var diagnosticScreen by rememberSaveable { mutableStateOf(DiagnosticScreen.SCANNER) }
     var exportError by remember { mutableStateOf<String?>(null) }
@@ -131,20 +138,29 @@ fun MobvoiInspectorApp(
         }
     }
 
+    // Motor controls belong on the focused Remote screen. If motion becomes possible while
+    // diagnostics is open, return immediately so the single central STOP is visible.
+    LaunchedEffect(control.emergencyStopVisible) {
+        if (control.emergencyStopVisible) showDiagnostics = false
+    }
+    val diagnosticsVisible = showDiagnostics && !control.emergencyStopVisible
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        if (showDiagnostics) "Tools" else "N4092A",
+                        if (diagnosticsVisible) "Tools" else "N4092A",
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
-                    TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
-                        Text(if (showDiagnostics) "REMOTE" else "TOOLS")
+                    if (!control.emergencyStopVisible) {
+                        TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
+                            Text(if (diagnosticsVisible) "REMOTE" else "TOOLS")
+                        }
                     }
                 },
             )
@@ -156,24 +172,11 @@ fun MobvoiInspectorApp(
                 .padding(padding),
         ) {
             ConnectedDeviceBar(gatt)
-            // Keep the emergency control outside every scrollable screen so STOP remains
-            // immediately reachable in portrait, landscape, and the diagnostics view.
-            if (control.emergencyStopVisible) {
-                PersistentStopBar(
-                    enabled = gatt.isConnected &&
-                        (control.controlGranted || control.noResponseStopTransportLatched),
-                    physicalConfirmationAllowed = control.physicalStopConfirmationAllowed ||
-                        gatt.connectionState == GattConnectionState.DISCONNECTED ||
-                        gatt.connectionState == GattConnectionState.ERROR,
-                    onStop = viewModel::stopTreadmill,
-                    onConfirmPhysicalStop = viewModel::confirmPhysicalStop,
-                )
-            }
             exportError?.let { error ->
                 ErrorBanner(error) { exportError = null }
             }
             Box(Modifier.fillMaxSize()) {
-                if (!showDiagnostics) {
+                if (!diagnosticsVisible) {
                     ControllerScreen(
                         scan = scan,
                         gatt = gatt,
@@ -181,6 +184,8 @@ fun MobvoiInspectorApp(
                         treadmill = treadmill,
                         localSessionStats = localSessionStats,
                         control = control,
+                        healthConnect = healthConnect,
+                        healthConnectLocalError = healthConnectLocalError,
                         permissionsGranted = permissionsGranted,
                         onRequestPermissions = onRequestPermissions,
                         onOpenPermissionSettings = onOpenPermissionSettings,
@@ -191,8 +196,15 @@ fun MobvoiInspectorApp(
                         },
                         onDisconnect = viewModel::disconnect,
                         onStart = viewModel::startAtMinimumSpeed,
+                        onStop = viewModel::stopTreadmill,
                         onIncrease = viewModel::increaseSpeed,
                         onDecrease = viewModel::decreaseSpeed,
+                        onConfirmPhysicalStop = viewModel::confirmPhysicalStop,
+                        onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
+                        onOpenHealthConnect = onOpenHealthConnect,
+                        onInstallHealthConnect = onInstallHealthConnect,
+                        onRetryHealthConnect = viewModel::retryHealthConnect,
+                        onUnlinkHealthConnect = viewModel::unlinkHealthConnect,
                         onShowDiagnostics = { showDiagnostics = true },
                     )
                 } else {
@@ -326,69 +338,6 @@ private fun ConnectedDeviceBar(gatt: GattState) {
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PersistentStopBar(
-    enabled: Boolean,
-    physicalConfirmationAllowed: Boolean,
-    onStop: () -> Unit,
-    onConfirmPhysicalStop: () -> Unit,
-) {
-    var confirmingPhysicalStop by remember { mutableStateOf(false) }
-    if (confirmingPhysicalStop) {
-        AlertDialog(
-            onDismissRequest = { confirmingPhysicalStop = false },
-            title = { Text("Confirm the belt is stopped") },
-            text = { Text("Only dismiss the emergency control after you have looked at the treadmill and confirmed the belt is physically stationary or its power is off.") },
-            confirmButton = {
-                Button(onClick = {
-                    confirmingPhysicalStop = false
-                    onConfirmPhysicalStop()
-                }) { Text("BELT IS PHYSICALLY STOPPED") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingPhysicalStop = false }) { Text("KEEP STOP VISIBLE") }
-            },
-        )
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.errorContainer)
-            .semantics {
-                paneTitle = "Emergency treadmill stop controls"
-                liveRegion = LiveRegionMode.Assertive
-            }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("Treadmill may be running", fontWeight = FontWeight.Bold)
-                Text(
-                    "If Bluetooth fails, use the physical power switch.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Button(
-                onClick = onStop,
-                enabled = enabled,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            ) { Text("STOP", fontWeight = FontWeight.Black) }
-        }
-        if (physicalConfirmationAllowed) {
-            TextButton(onClick = { confirmingPhysicalStop = true }) {
-                Text("I HAVE PHYSICALLY CONFIRMED IT IS STOPPED")
-            }
-        } else {
-            Text(
-                "Physical confirmation unlocks after STOP is accepted or Bluetooth disconnects; Start may still take effect until then.",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
     }
 }
@@ -715,6 +664,8 @@ private fun ControllerScreen(
     treadmill: TreadmillState,
     localSessionStats: LocalSessionStats,
     control: ControlUiState,
+    healthConnect: HealthConnectState,
+    healthConnectLocalError: String?,
     permissionsGranted: Boolean,
     onRequestPermissions: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
@@ -723,8 +674,15 @@ private fun ControllerScreen(
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
     onStart: () -> Unit,
+    onStop: () -> Unit,
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
+    onConfirmPhysicalStop: () -> Unit,
+    onRequestHealthConnectPermissions: () -> Unit,
+    onOpenHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
+    onRetryHealthConnect: () -> Unit,
+    onUnlinkHealthConnect: () -> Unit,
     onShowDiagnostics: () -> Unit,
 ) {
     val targetDevice = scan.devices.firstOrNull {
@@ -744,18 +702,31 @@ private fun ControllerScreen(
                     permissionsGranted = permissionsGranted,
                     connectionError = gatt.takeIf { it.connectionState == GattConnectionState.ERROR }
                         ?.statusMessage,
+                    motionMayBeActive = control.emergencyStopVisible,
+                    healthConnect = healthConnect,
+                    healthConnectLocalError = healthConnectLocalError,
                     onRequestPermissions = onRequestPermissions,
                     onOpenPermissionSettings = onOpenPermissionSettings,
                     onStartScan = onStartScan,
                     onStopScan = onStopScan,
                     onConnect = onConnect,
+                    onConfirmPhysicalStop = onConfirmPhysicalStop,
+                    onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
+                    onOpenHealthConnect = onOpenHealthConnect,
+                    onInstallHealthConnect = onInstallHealthConnect,
+                    onRetryHealthConnect = onRetryHealthConnect,
+                    onUnlinkHealthConnect = onUnlinkHealthConnect,
                 )
 
                 GattConnectionState.CONNECTING,
                 GattConnectionState.CONNECTED,
                 GattConnectionState.DISCOVERING,
                 GattConnectionState.DISCONNECTING,
-                -> ControllerProgressScreen(gatt, onDisconnect)
+                -> ControllerProgressScreen(
+                    gatt = gatt,
+                    onDisconnect = onDisconnect,
+                    motionMayBeActive = control.emergencyStopVisible,
+                )
 
                 GattConnectionState.READY -> {
                     val controllerReady = protocol.productionControllerReady
@@ -765,10 +736,19 @@ private fun ControllerScreen(
                             treadmill = treadmill,
                             localSessionStats = localSessionStats,
                             control = control,
+                            healthConnect = healthConnect,
+                            healthConnectLocalError = healthConnectLocalError,
                             controllerReady = controllerReady,
                             onStart = onStart,
+                            onStop = onStop,
                             onIncrease = onIncrease,
                             onDecrease = onDecrease,
+                            onConfirmPhysicalStop = onConfirmPhysicalStop,
+                            onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
+                            onOpenHealthConnect = onOpenHealthConnect,
+                            onInstallHealthConnect = onInstallHealthConnect,
+                            onRetryHealthConnect = onRetryHealthConnect,
+                            onUnlinkHealthConnect = onUnlinkHealthConnect,
                             onDisconnect = onDisconnect,
                         )
 
@@ -801,10 +781,19 @@ private fun ControllerScreen(
                             treadmill = treadmill,
                             localSessionStats = localSessionStats,
                             control = control,
+                            healthConnect = healthConnect,
+                            healthConnectLocalError = healthConnectLocalError,
                             controllerReady = controllerReady,
                             onStart = onStart,
+                            onStop = onStop,
                             onIncrease = onIncrease,
                             onDecrease = onDecrease,
+                            onConfirmPhysicalStop = onConfirmPhysicalStop,
+                            onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
+                            onOpenHealthConnect = onOpenHealthConnect,
+                            onInstallHealthConnect = onInstallHealthConnect,
+                            onRetryHealthConnect = onRetryHealthConnect,
+                            onUnlinkHealthConnect = onUnlinkHealthConnect,
                             onDisconnect = onDisconnect,
                         )
                     }
@@ -820,12 +809,40 @@ private fun ControllerConnectScreen(
     targetDevice: AdvertisementSnapshot?,
     permissionsGranted: Boolean,
     connectionError: String?,
+    motionMayBeActive: Boolean,
+    healthConnect: HealthConnectState,
+    healthConnectLocalError: String?,
     onRequestPermissions: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
     onConnect: (String) -> Unit,
+    onConfirmPhysicalStop: () -> Unit,
+    onRequestHealthConnectPermissions: () -> Unit,
+    onOpenHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
+    onRetryHealthConnect: () -> Unit,
+    onUnlinkHealthConnect: () -> Unit,
 ) {
+    var confirmingPhysicalStop by remember { mutableStateOf(false) }
+    if (confirmingPhysicalStop) {
+        AlertDialog(
+            onDismissRequest = { confirmingPhysicalStop = false },
+            title = { Text("Confirm the belt is stopped") },
+            text = {
+                Text("Confirm only after looking at the treadmill and verifying the belt is physically stationary or its power is off.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmingPhysicalStop = false
+                    onConfirmPhysicalStop()
+                }) { Text("BELT IS PHYSICALLY STOPPED") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingPhysicalStop = false }) { Text("KEEP WARNING") }
+            },
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -834,6 +851,18 @@ private fun ControllerConnectScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
+        if (motionMayBeActive) {
+            Text(
+                "Bluetooth is disconnected and the treadmill may still be running. Use the physical power switch now.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                color = MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            OutlinedButton(onClick = { confirmingPhysicalStop = true }) {
+                Text("I HAVE PHYSICALLY CONFIRMED IT IS STOPPED")
+            }
+        }
         Spacer(Modifier.height(12.dp))
         Text("Walking pad remote", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
@@ -889,6 +918,17 @@ private fun ControllerConnectScreen(
             }
             scan.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
+        if (!motionMayBeActive) {
+            HealthConnectCard(
+                state = healthConnect,
+                localError = healthConnectLocalError,
+                onRequestPermissions = onRequestHealthConnectPermissions,
+                onOpenHealthConnect = onOpenHealthConnect,
+                onInstallOrUpdate = onInstallHealthConnect,
+                onRetry = onRetryHealthConnect,
+                onUnlink = onUnlinkHealthConnect,
+            )
+        }
     }
 }
 
@@ -903,6 +943,7 @@ private fun ControllerProgressScreen(
         else -> "Getting treadmill ready…"
     },
     message: String = gatt.statusMessage,
+    motionMayBeActive: Boolean = false,
 ) {
     Column(
         Modifier.fillMaxSize().padding(28.dp),
@@ -910,6 +951,15 @@ private fun ControllerProgressScreen(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        if (motionMayBeActive) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "The treadmill may still be running while Bluetooth reconnects. Keep the physical power switch within reach.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                color = MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.Bold,
+            )
+        }
         Spacer(Modifier.height(16.dp))
         LinearProgressIndicator(Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
@@ -980,13 +1030,23 @@ private fun ControllerControls(
     treadmill: TreadmillState,
     localSessionStats: LocalSessionStats,
     control: ControlUiState,
+    healthConnect: HealthConnectState,
+    healthConnectLocalError: String?,
     controllerReady: Boolean,
     onStart: () -> Unit,
+    onStop: () -> Unit,
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
+    onConfirmPhysicalStop: () -> Unit,
+    onRequestHealthConnectPermissions: () -> Unit,
+    onOpenHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
+    onRetryHealthConnect: () -> Unit,
+    onUnlinkHealthConnect: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
     var confirmingStart by rememberSaveable(gatt.sessionId) { mutableStateOf(false) }
+    var confirmingPhysicalStop by rememberSaveable(gatt.sessionId) { mutableStateOf(false) }
     val authoritativeRunning = treadmill.machineStatusRunState == TreadmillRunState.RUNNING
     val runningConfirmed = authoritativeRunning || control.runningControlRecovered
     val motionMayBeActive = control.emergencyStopVisible
@@ -1033,112 +1093,228 @@ private fun ControllerControls(
             },
         )
     }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            status,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (runningConfirmed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
-        )
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "%.1f".format(Locale.ROOT, displayedSpeed),
-                style = MaterialTheme.typography.displayLarge,
-                fontWeight = FontWeight.Black,
-            )
-            Text("km/h", style = MaterialTheme.typography.titleMedium)
-            if (motionMayBeActive) {
+    if (confirmingPhysicalStop) {
+        AlertDialog(
+            onDismissRequest = { confirmingPhysicalStop = false },
+            title = { Text("Confirm the belt is stopped") },
+            text = {
                 Text(
-                    when (control.activeOperation) {
-                        ControlOperation.STARTING -> "Target 1.0 km/h"
-                        ControlOperation.CHANGING_SPEED ->
-                            "Target %.1f · changing…".format(Locale.ROOT, control.targetSpeedKmh)
-                        else -> if (control.targetSpeedSynchronized) {
-                            "Target %.1f km/h".format(Locale.ROOT, control.targetSpeedKmh)
-                        } else {
-                            "Reading current speed…"
-                        }
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Only dismiss the warning after you have looked at the treadmill and confirmed the belt is physically stationary or its power is off.",
                 )
-            }
-        }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmingPhysicalStop = false
+                    onConfirmPhysicalStop()
+                }) { Text("BELT IS PHYSICALLY STOPPED") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingPhysicalStop = false }) { Text("KEEP WARNING") }
+            },
+        )
+    }
 
-        if (!motionMayBeActive) {
-            Button(
-                onClick = { confirmingStart = true },
-                enabled = policy.canStart,
-                modifier = Modifier.fillMaxWidth().height(72.dp),
+    Column(Modifier.fillMaxSize()) {
+        if (motionMayBeActive) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "START AT 1.0 KM/H",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
+                    status,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (runningConfirmed) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+                PrimaryTreadmillButton(
+                    motionMayBeActive = true,
+                    enabled = policy.canStop,
+                    onStart = { confirmingStart = true },
+                    onStop = onStop,
                 )
             }
         }
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SpeedStepButton(
-                label = "− 0.5",
-                contentDescription = "Decrease speed from %.1f to %.1f kilometres per hour".format(
-                    Locale.ROOT,
-                    control.targetSpeedKmh,
-                    (control.targetSpeedKmh - 0.5).coerceAtLeast(1.0),
-                ),
-                enabled = policy.canDecrease,
-                modifier = Modifier.weight(1f),
-                onClick = onDecrease,
-            )
-            SpeedStepButton(
-                label = "+ 0.5",
-                contentDescription = "Increase speed from %.1f to %.1f kilometres per hour".format(
-                    Locale.ROOT,
-                    control.targetSpeedKmh,
-                    (control.targetSpeedKmh + 0.5).coerceAtMost(6.0),
-                ),
-                enabled = policy.canIncrease,
-                modifier = Modifier.weight(1f),
-                onClick = onIncrease,
-            )
-        }
+            if (!motionMayBeActive) {
+                Text(
+                    status,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (runningConfirmed) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "%.1f".format(Locale.ROOT, displayedSpeed),
+                    style = MaterialTheme.typography.displayLarge,
+                    fontWeight = FontWeight.Black,
+                )
+                Text("km/h", style = MaterialTheme.typography.titleMedium)
+                if (motionMayBeActive) {
+                    Text(
+                        when (control.activeOperation) {
+                            ControlOperation.STARTING -> "Target 1.0 km/h"
+                            ControlOperation.CHANGING_SPEED ->
+                                "Target %.1f · changing…".format(Locale.ROOT, control.targetSpeedKmh)
+                            else -> if (control.targetSpeedSynchronized) {
+                                "Target %.1f km/h".format(Locale.ROOT, control.targetSpeedKmh)
+                            } else {
+                                "Reading current speed…"
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
-        LocalSessionStatsCard(localSessionStats)
+            if (!motionMayBeActive) {
+                PrimaryTreadmillButton(
+                    motionMayBeActive = false,
+                    enabled = policy.canStart,
+                    onStart = { confirmingStart = true },
+                    onStop = onStop,
+                )
+            }
 
-        if (motionMayBeActive) {
-            Text(
-                if (gatt.isConnected) {
-                    "If Bluetooth does not stop the belt, use the treadmill's physical power switch."
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                SpeedStepButton(
+                    label = "− 0.5",
+                    contentDescription = "Decrease speed from %.1f to %.1f kilometres per hour".format(
+                        Locale.ROOT,
+                        control.targetSpeedKmh,
+                        (control.targetSpeedKmh - 0.5).coerceAtLeast(1.0),
+                    ),
+                    enabled = policy.canDecrease,
+                    modifier = Modifier.weight(1f),
+                    onClick = onDecrease,
+                )
+                SpeedStepButton(
+                    label = "+ 0.5",
+                    contentDescription = "Increase speed from %.1f to %.1f kilometres per hour".format(
+                        Locale.ROOT,
+                        control.targetSpeedKmh,
+                        (control.targetSpeedKmh + 0.5).coerceAtMost(6.0),
+                    ),
+                    enabled = policy.canIncrease,
+                    modifier = Modifier.weight(1f),
+                    onClick = onIncrease,
+                )
+            }
+
+            LocalSessionStatsCard(localSessionStats)
+
+            if (!motionMayBeActive) {
+                HealthConnectCard(
+                    state = healthConnect,
+                    localError = healthConnectLocalError,
+                    onRequestPermissions = onRequestHealthConnectPermissions,
+                    onOpenHealthConnect = onOpenHealthConnect,
+                    onInstallOrUpdate = onInstallHealthConnect,
+                    onRetry = onRetryHealthConnect,
+                    onUnlink = onUnlinkHealthConnect,
+                )
+            }
+
+            if (motionMayBeActive) {
+                Text(
+                    if (gatt.isConnected) {
+                        "If Bluetooth does not stop the belt, use the treadmill's physical power switch."
+                    } else {
+                        "Bluetooth is disconnected. Use the treadmill's physical power switch now."
+                    },
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                val physicalConfirmationAllowed = control.physicalStopConfirmationAllowed ||
+                    gatt.connectionState == GattConnectionState.DISCONNECTED ||
+                    gatt.connectionState == GattConnectionState.ERROR
+                if (physicalConfirmationAllowed) {
+                    TextButton(onClick = { confirmingPhysicalStop = true }) {
+                        Text("I HAVE PHYSICALLY CONFIRMED IT IS STOPPED")
+                    }
                 } else {
-                    "Bluetooth is disconnected. Use the treadmill's physical power switch now."
-                },
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                color = MaterialTheme.colorScheme.error,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.bodyMedium,
+                    Text(
+                        "Physical confirmation unlocks after STOP is accepted or Bluetooth disconnects.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(
+                control.lastMessage,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (control.recoveryRequired && !motionMayBeActive) {
+                OutlinedButton(onClick = onDisconnect) { Text("DISCONNECT TO RESET") }
+            }
         }
+    }
+}
+
+/*
+ * The sole STOP is deliberately pinned inside the main controller above the scrollable speed,
+ * statistics and Health Connect content. This keeps it central without reviving the rejected
+ * full-width warning header, and it remains immediately reachable on short landscape screens.
+ */
+@Composable
+private fun PrimaryTreadmillButton(
+    motionMayBeActive: Boolean,
+    enabled: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Button(
+        onClick = if (motionMayBeActive) onStop else onStart,
+        enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .semantics {
+                contentDescription = if (motionMayBeActive) {
+                    "Stop treadmill"
+                } else {
+                    "Start treadmill at 1.0 kilometres per hour"
+                }
+            },
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (motionMayBeActive) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+        ),
+    ) {
         Text(
-            control.lastMessage,
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (motionMayBeActive) "STOP TREADMILL" else "START AT 1.0 KM/H",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Black,
         )
-        if (control.recoveryRequired && !motionMayBeActive) {
-            OutlinedButton(onClick = onDisconnect) { Text("DISCONNECT TO RESET") }
-        }
     }
 }
 
@@ -1166,13 +1342,104 @@ private fun LocalSessionStatsCard(stats: LocalSessionStats) {
                     modifier = Modifier.weight(1f),
                 )
                 LocalMetric(
-                    label = "EST. DISTANCE",
-                    value = "%.2f km".format(Locale.ROOT, stats.distanceKm),
+                    label = "MEASURED STEPS",
+                    value = stats.measuredSteps?.toString() ?: "—",
                     modifier = Modifier.weight(1f),
                 )
             }
+            LocalMetric(
+                label = if (stats.treadmillDistanceKm != null) {
+                    "TREADMILL DISTANCE"
+                } else {
+                    "EST. DISTANCE"
+                },
+                value = "%.2f km".format(
+                    Locale.ROOT,
+                    stats.treadmillDistanceKm ?: stats.distanceKm,
+                ),
+            )
             Text(
-                "$explanation · calculated on this phone",
+                if (stats.measuredSteps != null || stats.treadmillDistanceKm != null) {
+                    "$explanation · steps and available distance measured by treadmill"
+                } else {
+                    "$explanation · distance calculated on this phone"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HealthConnectCard(
+    state: HealthConnectState,
+    localError: String?,
+    onRequestPermissions: () -> Unit,
+    onOpenHealthConnect: () -> Unit,
+    onInstallOrUpdate: () -> Unit,
+    onRetry: () -> Unit,
+    onUnlink: () -> Unit,
+) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("HEALTH CONNECT", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(
+                when {
+                    state.availability == HealthConnectAvailability.UNAVAILABLE ->
+                        "Health Connect is unavailable on this Android version or device."
+                    state.availability == HealthConnectAvailability.INSTALL_OR_UPDATE_REQUIRED ->
+                        "Install or update Health Connect to save completed walks."
+                    state.syncEnabled && state.permissionsGranted ->
+                        "Connected. After a confirmed STOP, the app saves the walking workout, treadmill-measured steps, and validated treadmill distance."
+                    else ->
+                        "Optional: save completed walks, measured steps, and distance. This app requests write access only."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            (localError ?: state.message)?.let { message ->
+                Text(
+                    message,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (state.operation == HealthConnectOperation.ERROR || localError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (state.availability) {
+                    HealthConnectAvailability.UNAVAILABLE -> Unit
+                    HealthConnectAvailability.INSTALL_OR_UPDATE_REQUIRED -> {
+                        Button(onClick = onInstallOrUpdate) { Text("INSTALL / UPDATE") }
+                    }
+                    HealthConnectAvailability.AVAILABLE -> {
+                        if (!state.syncEnabled || !state.permissionsGranted) {
+                            Button(onClick = onRequestPermissions) { Text("CONNECT") }
+                        } else {
+                            OutlinedButton(onClick = onOpenHealthConnect) { Text("MANAGE DATA") }
+                            TextButton(onClick = onUnlink) { Text("UNLINK") }
+                        }
+                    }
+                }
+                if ((state.pendingWorkoutId != null || state.operation == HealthConnectOperation.ERROR) &&
+                    state.operation != HealthConnectOperation.SYNCING
+                ) {
+                    OutlinedButton(onClick = onRetry) { Text("RETRY SAVE") }
+                }
+            }
+            Text(
+                "No health history is read. Treadmill controls work without Health Connect.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

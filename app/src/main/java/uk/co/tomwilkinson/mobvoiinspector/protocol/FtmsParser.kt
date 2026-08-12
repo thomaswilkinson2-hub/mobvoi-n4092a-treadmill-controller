@@ -26,7 +26,10 @@ object FtmsParser {
         )
     }
 
-    fun parseTreadmillData(value: ByteArray): TreadmillData {
+    fun parseTreadmillData(
+        value: ByteArray,
+        verifiedN4092a: Boolean = false,
+    ): TreadmillData {
         require(value.size >= 2) { "Treadmill Data requires at least a 2-byte flags field." }
         val flags = value.uInt16Le(0)
         val cursor = LittleEndianCursor(value, 2)
@@ -74,6 +77,20 @@ object FtmsParser {
             powerOutput = cursor.s16OrNull()
         }
 
+        // The captured N4092A sets reserved flag bit 13 and appends a UInt16 LE step
+        // counter plus one still-unknown byte. Never infer this layout from the reserved
+        // bit alone: decoding is enabled only after the repository verifies the exact
+        // controller fingerprint, and only for the observed three-byte extension.
+        val n4092aRawStepCount = if (
+            verifiedN4092a &&
+            flags and FLAG_N4092A_VENDOR_EXTENSION != 0 &&
+            cursor.remaining == N4092A_VENDOR_EXTENSION_LENGTH
+        ) {
+            cursor.u16().also { cursor.u8() }
+        } else {
+            null
+        }
+
         return TreadmillData(
             flags = flags,
             instantaneousSpeedKmh = speed,
@@ -94,6 +111,7 @@ object FtmsParser {
             remainingSeconds = remainingTime,
             forceOnBeltNewtons = forceOnBelt,
             powerOutputWatts = powerOutput,
+            n4092aRawStepCount = n4092aRawStepCount,
         )
     }
 
@@ -131,6 +149,7 @@ object FtmsParser {
         distanceKm = data.totalDistanceKm ?: previous.distanceKm,
         caloriesKcal = data.totalEnergyKcal ?: previous.caloriesKcal,
         heartRateBpm = data.heartRateBpm ?: previous.heartRateBpm,
+        n4092aRawStepCount = data.n4092aRawStepCount ?: previous.n4092aRawStepCount,
         // The captured N4092A reports its target speed during the countdown, about
         // 3.5 seconds before its authoritative 2ADA Started status. Telemetry therefore
         // records possible motion but never promotes the controller to RUNNING by itself.
@@ -159,6 +178,8 @@ object FtmsParser {
     private const val FLAG_ELAPSED_TIME = 1 shl 10
     private const val FLAG_REMAINING_TIME = 1 shl 11
     private const val FLAG_FORCE_AND_POWER = 1 shl 12
+    private const val FLAG_N4092A_VENDOR_EXTENSION = 1 shl 13
+    private const val N4092A_VENDOR_EXTENSION_LENGTH = 3
 
     private val MACHINE_FEATURE_NAMES = mapOf(
         0 to "Average Speed",
@@ -341,6 +362,9 @@ private class LittleEndianCursor(
     private val bytes: ByteArray,
     private var offset: Int,
 ) {
+    val remaining: Int
+        get() = bytes.size - offset
+
     fun u8(): Int {
         requireAvailable(1)
         return bytes[offset++].toInt() and 0xFF

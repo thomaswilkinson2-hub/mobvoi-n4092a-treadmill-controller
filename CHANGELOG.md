@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented here.
 
+## [0.5.0] - 2026-08-12
+
+Measured steps and optional Health Connect beta.
+
+### Added
+
+- Decoding of the verified N4092A's measured step counter, proven by a manually counted 50-step capture and locked behind the existing exact-device fingerprint.
+- Validated treadmill-distance deltas, while retaining the phone estimate for display only.
+- Opt-in, write-only Health Connect export of a Walking exercise, positive measured steps, and positive treadmill-measured distance after a fully observed and confirmed stop.
+- Durable retry with stable record IDs, permission rechecks, Manage data, and Unlink controls.
+
+### Changed
+
+- Removed the large pink emergency header and moved the sole 72dp red STOP into a pinned central-controller region above scrollable speed/statistics content.
+- Tools and Health Connect actions are unavailable whenever motion may be active; reconnect progress keeps the physical-switch warning visible.
+
+### Safety and privacy
+
+- Vendor step decoding requires the exact verified controller, reserved extension bit, and exact three-byte extension length; decreases and implausible jumps invalidate the metric.
+- Interrupted sessions and reconnect-only running tails are never exported.
+- Health Connect receives no read permission, no zero/missing metrics, and no phone-estimated distance.
+- The app still has no Internet permission, account, analytics, advertising, or cloud service.
+
+### Validation status
+
+- Automated unit tests, Android lint, and debug assembly pass.
+- Physical Health Connect/OHealth display acceptance and the detailed 1.5/2.0 km/h production workflow remain pending, so this is a beta pre-release.
+
 ## [0.4.3] - 2026-08-12
 
 Single-STOP interface cleanup.

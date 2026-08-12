@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.4.1 beta | Yes |
-| 0.4.0 beta and earlier builds | No |
+| 0.4.2 beta | Yes |
+| 0.4.1 beta and earlier builds | No |
 
 ## Report a vulnerability privately
 

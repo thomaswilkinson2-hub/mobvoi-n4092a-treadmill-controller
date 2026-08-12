@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.2] - 2026-08-12
+
+Running-reconnect fingerprint correction.
+
+### Fixed
+
+- The same verified treadmill no longer becomes control-locked when the final six bytes of its 12-byte address-echo characteristic change between observed sessions.
+- Fingerprinting now validates that characteristic's fixed 12-byte length and address-derived six-byte prefix while retaining the exact BLE address, name, firmware revisions, GATT layout/properties, feature/range values, second vendor value, and active-subscription checks.
+
+### Evidence and safety
+
+- The failed 0.4.1 capture showed fresh Manual mode and continuous 1.0 km/h telemetry, but no Request Control or motion command was sent because the changing suffix failed the overly strict profile check.
+- Reconnection still sends only Request Control automatically. Start and target speed are never replayed, and −/+ remains locked until a fresh grant plus current-session running evidence and aligned speed are present.
+- Supervised physical reconnect validation remains required before leaving beta.
+
 ## [0.4.1] - 2026-08-12
 
 Reconnect-while-running beta fix.

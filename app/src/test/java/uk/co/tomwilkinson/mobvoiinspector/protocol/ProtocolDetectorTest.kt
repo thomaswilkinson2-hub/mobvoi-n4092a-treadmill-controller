@@ -98,6 +98,38 @@ class ProtocolDetectorTest {
     }
 
     @Test
+    fun `captured unit accepts the observed dynamic address-echo suffix`() {
+        val state = capturedN4092aGatt().withCharacteristicValue(
+            "62b817cb-47db-c59e-b675-1a66e37a5196",
+            "4D 38 02 5A 53 0E 9D 2A D3 04 0F D4",
+        )
+
+        val analysis = ProtocolDetector.analyse(state)
+
+        assertTrue(analysis.matchesCapturedN4092aFingerprint)
+        assertTrue(analysis.productionControllerReady)
+    }
+
+    @Test
+    fun `wrong address-echo prefix or length remains control locked`() {
+        for (value in listOf(
+            "4D 38 02 5A 53 0F 9D 2A D3 04 0F D4",
+            "4D 38 02 5A 53 0E",
+            "4D 38 02 5A 53 0E 9D 2A D3 04 0F D4 00",
+        )) {
+            val analysis = ProtocolDetector.analyse(
+                capturedN4092aGatt().withCharacteristicValue(
+                    "62b817cb-47db-c59e-b675-1a66e37a5196",
+                    value,
+                ),
+            )
+
+            assertFalse(value, analysis.matchesCapturedN4092aFingerprint)
+            assertFalse(value, analysis.productionControllerReady)
+        }
+    }
+
+    @Test
     fun `write without response on another FTMS device does not unlock compatibility test`() {
         val original = ftmsGatt(includeSpeedRangeValue = true)
         val state = original.copy(
@@ -317,5 +349,19 @@ class ProtocolDetectorTest {
         properties = properties,
         descriptors = emptyList(),
         valueHex = value,
+    )
+
+    private fun GattState.withCharacteristicValue(uuid: String, valueHex: String): GattState = copy(
+        services = services.map { service ->
+            service.copy(
+                characteristics = service.characteristics.map { characteristic ->
+                    if (characteristic.uuid.equals(uuid, ignoreCase = true)) {
+                        characteristic.copy(valueHex = valueHex)
+                    } else {
+                        characteristic
+                    }
+                },
+            )
+        },
     )
 }

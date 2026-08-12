@@ -83,6 +83,23 @@ During the unloaded proof run, elapsed time, total distance, and energy stayed a
 - Connection loss never proves stopping; physical-switch guidance remains visible whenever motion may be active.
 - Vendor-specific characteristics are read/logged for fingerprinting but never written blindly.
 
+## Running reconnect fingerprint correction
+
+The first version 0.4.1 reconnect capture found that the 12-byte vendor characteristic
+`62b817cb-47db-c59e-b675-1a66e37a5196` is not entirely static:
+
+- stopped capture: `4D 38 02 5A 53 0E 30 30 30 30 30 30`
+- running reconnect: `4D 38 02 5A 53 0E 9D 2A D3 04 0F D4`
+
+The first six bytes remain the exact treadmill address in reverse order; the final six are
+observed changing between sessions. Version 0.4.2 therefore checks the fixed 12-byte length and exact address
+prefix, but does not use the volatile suffix as identity. All other exact address, name,
+firmware, GATT-layout, feature/range, stable vendor-value, and subscription gates remain.
+
+The failed 0.4.1 report also proved why control did not recover: it contained fresh `2AD3`
+Manual mode and repeated `2ACD` 1.00 km/h telemetry, but no `2AD9` Request Control write.
+The overly strict suffix comparison prevented the controller profile from becoming ready.
+
 ## FTMS command reference
 
 | Operation | TX | Success response |

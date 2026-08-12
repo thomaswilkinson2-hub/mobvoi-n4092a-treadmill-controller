@@ -26,7 +26,7 @@ The supervised 11 August 2026 proof run conclusively established this sequence o
 
 The private source capture is `mobvoi-ble-report-20260811-164522.json`. It is not committed because it also contains identifiers and advertisements from nearby Bluetooth devices. Its relevant command/state evidence is transcribed in [PROTOCOL_NOTES.md](PROTOCOL_NOTES.md).
 
-## Version 0.4.1 reconnect-while-running acceptance
+## Version 0.4.2 reconnect-while-running acceptance
 
 This supervised check verifies the new recovery path. It is specifically testing safe re-acquisition after Android loses the Bluetooth connection; it is not testing uninterrupted background operation. The app does not run a foreground service, so retaining the original connection while backgrounded is best-effort.
 
@@ -39,7 +39,7 @@ Preparation:
 
 Procedure:
 
-1. Install version 0.4.1, connect, start at 1.0 km/h, wait for **RUNNING**, then increase to 1.5 km/h.
+1. Install version 0.4.2, connect, start at 1.0 km/h, wait for **RUNNING**, then increase to 1.5 km/h.
 2. With the belt still running and the physical switch in reach, leave the app long enough for the Bluetooth connection to be lost. If Android preserves the connection, use the app's **DISCONNECT** control to exercise the same recovery path; do not power-cycle the treadmill.
 3. Return to the app and reconnect to the verified `Mobvoi WTM`.
 4. Confirm the app performs a fresh Request Control procedure for the new Bluetooth session. It must not send Start (`07`) and must not replay the previous target-speed command during reconnection.
@@ -120,4 +120,4 @@ The independent connected-device panel must wrap without clipping the state, dev
 - A target/Start timeout locks further Start and speed commands until reconnect, but does not lock STOP.
 - STOP acknowledgement means the command was accepted, not that the belt is stationary. Normal completion needs a fresh Stopped status plus post-STOP 0.0 telemetry.
 - If Bluetooth STOP fails or the connection is lost while motion is possible, use the physical switch immediately.
-- A different address, firmware value, characteristic layout/property, fingerprint value, or missing subscription keeps all motor controls locked.
+- A different address, firmware value, characteristic layout/property, stable fingerprint field, address-derived vendor prefix, or missing subscription keeps all motor controls locked.

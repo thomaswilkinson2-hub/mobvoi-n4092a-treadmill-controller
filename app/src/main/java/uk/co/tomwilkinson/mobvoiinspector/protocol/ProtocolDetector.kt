@@ -150,9 +150,17 @@ object ProtocolDetector {
             deviceInformation?.characteristics?.firstOrNull { it.uuid.equals(uuid, ignoreCase = true) }
                 ?.valueHex?.hexToBytesOrNull()?.contentEquals(expected.hexToBytesOrNull()!!) == true
         }
-        val capturedAddressEcho = byteArrayOf(
-            0x4D, 0x38, 0x02, 0x5A, 0x53, 0x0E, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+        val capturedAddressEchoPrefix = byteArrayOf(
+            0x4D, 0x38, 0x02, 0x5A, 0x53, 0x0E,
         )
+        val capturedAddressEcho =
+            valueOf(FtmsUuids.SERVICE, "62b817cb-47db-c59e-b675-1a66e37a5196")
+        // This characteristic is 12 bytes. Captures prove the first six bytes are the
+        // treadmill address in reverse order; the final six are session-dependent and were
+        // observed changing from ASCII zeroes while the same unit was running.
+        val capturedAddressEchoMatches = capturedAddressEcho?.size == 12 &&
+            capturedAddressEcho.copyOfRange(0, capturedAddressEchoPrefix.size)
+                .contentEquals(capturedAddressEchoPrefix)
         val matchesCapturedN4092a =
             state.deviceAddress?.equals("0E:53:5A:02:38:4D", ignoreCase = true) == true &&
             state.deviceName?.trim()?.equals("Mobvoi WTM", ignoreCase = true) == true &&
@@ -160,8 +168,7 @@ object ProtocolDetector {
             capturedRevisionsMatch &&
             valueOf(FtmsUuids.SERVICE, "a580d216-7087-5e6c-36b3-77c02f551c85")
                 ?.contentEquals(byteArrayOf(0x00)) == true &&
-            valueOf(FtmsUuids.SERVICE, "62b817cb-47db-c59e-b675-1a66e37a5196")
-                ?.contentEquals(capturedAddressEcho) == true &&
+            capturedAddressEchoMatches &&
             featureBytes?.contentEquals(byteArrayOf(0x44, 0x12, 0, 0, 1, 0, 0, 0)) == true &&
             speedRange?.let {
                 it.minimumKmh == 1.0 && it.maximumKmh == 6.0 && it.incrementKmh == 0.5

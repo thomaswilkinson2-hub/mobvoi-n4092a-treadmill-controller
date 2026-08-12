@@ -12,9 +12,9 @@ An unofficial, safety-conscious Android Bluetooth remote for one verified Mobvoi
 
 ## Current release status
 
-Version **0.4.1 beta** is intentionally fail-closed and currently unlocks motor commands only for the single treadmill fingerprint used during development. It is not a general N4092A controller.
+Version **0.4.2 beta** is intentionally fail-closed and currently unlocks motor commands only for the single treadmill fingerprint used during development. It is not a general N4092A controller.
 
-The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, and stopped state were physically proven on the owner's treadmill. Version 0.4.1 adds automatically tested recovery for reconnecting while the belt is already running, without automatically sending Start or replaying an old target speed. The supervised reconnect and 1.5/2.0 km/h acceptance runs are still listed in [TESTING.md](TESTING.md). For that reason, the GitHub release is a pre-release rather than a stable release.
+The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, and stopped state were physically proven on the owner's treadmill. Version 0.4.2 corrects an overly strict dynamic vendor-value check that blocked 0.4.1 from requesting control during the first running-reconnect test. The supervised corrected reconnect and 1.5/2.0 km/h acceptance runs are still listed in [TESTING.md](TESTING.md). For that reason, the GitHub release is a pre-release rather than a stable release.
 
 ## What it does
 
@@ -42,14 +42,14 @@ There is no Internet permission, account, cloud service, advertising, analytics,
 | Control Point properties | Write Without Response + Indicate (`0x24`) |
 | Minimum Android version | Android 8.0 (API 26) |
 
-The app also checks the exact FTMS characteristic layout, properties, feature/range bytes, vendor read values, and active subscriptions. A different address, firmware, layout, or captured value can still connect for diagnostics but remains **control-locked**. This protects against silently applying a proven quirk to a different motor controller.
+The app also checks the exact FTMS characteristic layout, properties, feature/range bytes, stable vendor-value fields, and active subscriptions. One 12-byte vendor value has a proven dynamic six-byte suffix, so only its fixed length and address-derived prefix are used. A different address, firmware, layout, or stable captured value can still connect for diagnostics but remains **control-locked**. This protects against silently applying a proven quirk to a different motor controller.
 
 The address is a unique identifier for the development treadmill and is deliberately present because it is part of the safety gate. It is not a password or authentication secret.
 
 ## Download and install
 
-1. Open the [v0.4.1 GitHub release](https://github.com/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller/releases/tag/v0.4.1).
-2. Download `mobvoi-n4092a-treadmill-controller-v0.4.1.apk` and `SHA256SUMS.txt`.
+1. Open the [v0.4.2 GitHub release](https://github.com/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller/releases/tag/v0.4.2).
+2. Download `mobvoi-n4092a-treadmill-controller-v0.4.2.apk` and `SHA256SUMS.txt`.
 3. On Android, allow your browser or file manager to install unknown apps when prompted, then open the APK.
 4. Android may show a Play Protect warning because this independently distributed app is not from Google Play. Review this repository and checksum before proceeding.
 

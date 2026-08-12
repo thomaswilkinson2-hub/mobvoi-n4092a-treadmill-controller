@@ -1014,6 +1014,7 @@ private fun ControllerControls(
         control.runningControlRecovered -> "RUNNING · RECONNECTED"
         authoritativeRunning -> "RUNNING"
         treadmill.telemetryTimestampEpochMs == null -> "CHECKING TREADMILL"
+        motionMayBeActive && !controllerReady -> "CONTROL PROFILE LOCKED"
         motionMayBeActive && !control.targetSpeedSynchronized -> "SYNCING RUNNING SPEED"
         motionMayBeActive -> "STARTING"
         else -> "STOPPED"

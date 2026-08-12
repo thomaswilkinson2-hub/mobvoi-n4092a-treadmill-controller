@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.1] - 2026-08-12
+
+Reconnect-while-running beta fix.
+
+### Changed
+
+- A fresh connection can re-acquire FTMS control of the verified treadmill while its belt is already running; stopping and restarting the treadmill is no longer required solely to restore the app controls.
+- Recovered controls align their target to the freshly observed current speed before enabling 0.5 km/h adjustments.
+- The main guidance now distinguishes best-effort background Bluetooth continuity from safe recovery after Android drops the connection or app process.
+
+### Safety
+
+- Every reconnected GATT session must issue its own Request Control procedure and receive a correlated success response.
+- Recovery never automatically sends Start and never replays the target speed from the previous connection.
+- Fresh positive current-session telemetry aligned to a supported speed step plus current Running/Manual-mode evidence is required before adopting an already-running session, and adoption is forbidden after this app has attempted Start in that session; early target-speed telemetry during its own Start countdown therefore remains insufficient.
+- STOP remains available whenever motion may be active, including during reconnect and control recovery.
+
+### Validation status
+
+- Automated regression coverage verifies fresh-session control acquisition, running-state adoption, target alignment, command gating, and the no-automatic-Start/no-target-replay invariants.
+- Pending beta acceptance: the supervised reconnect-while-running procedure and the previously documented repeated 1.5/2.0 km/h production workflow.
+
 ## [0.4.0] - 2026-08-11
 
 Public beta release.

@@ -204,6 +204,7 @@ object BleReportExporter {
         put("hasFitnessMachineStatus", hasFitnessMachineStatus)
         put("featureValueRead", featureValueRead)
         putNullable("supportsTargetSpeed", supportsTargetSpeed)
+        putNullable("trainingStatusCode", trainingStatusCode)
         put("speedControlClaimed", speedControlClaimed)
         put("motorControlReady", motorControlReady)
         put("nonConformingRequestControlProbeReady", nonConformingRequestControlProbeReady)

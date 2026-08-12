@@ -125,8 +125,7 @@ fun MobvoiInspectorApp(
         if (gatt.connectionState == GattConnectionState.READY &&
             protocol.productionControllerReady &&
             !control.controllerPreparationAttempted &&
-            !control.controlGranted &&
-            !control.recoveryRequired
+            !control.controlGranted
         ) {
             viewModel.requestControl()
         }
@@ -996,6 +995,7 @@ private fun ControllerControls(
 ) {
     var confirmingStart by rememberSaveable(gatt.sessionId) { mutableStateOf(false) }
     val authoritativeRunning = treadmill.machineStatusRunState == TreadmillRunState.RUNNING
+    val runningConfirmed = authoritativeRunning || control.runningControlRecovered
     val motionMayBeActive = control.emergencyStopVisible
     val policy = RemoteControlPolicy.derive(
         isConnected = gatt.isConnected,
@@ -1003,14 +1003,18 @@ private fun ControllerControls(
         control = control,
         treadmill = treadmill,
     )
-    val displayedSpeed = treadmill.speedKmh ?: if (motionMayBeActive) control.targetSpeedKmh else 0.0
+    val displayedSpeed = treadmill.speedKmh
+        ?: if (motionMayBeActive && control.targetSpeedSynchronized) control.targetSpeedKmh else 0.0
     val status = when {
         control.activeOperation == ControlOperation.PREPARING -> "GETTING READY"
         control.activeOperation == ControlOperation.STARTING -> "STARTING"
         control.activeOperation == ControlOperation.CHANGING_SPEED -> "CHANGING SPEED"
         control.activeOperation == ControlOperation.STOPPING || control.stopAttemptCompleted -> "STOPPING"
         control.recoveryRequired && motionMayBeActive -> "MOTION MAY CONTINUE"
+        control.runningControlRecovered -> "RUNNING · RECONNECTED"
         authoritativeRunning -> "RUNNING"
+        treadmill.telemetryTimestampEpochMs == null -> "CHECKING TREADMILL"
+        motionMayBeActive && !control.targetSpeedSynchronized -> "SYNCING RUNNING SPEED"
         motionMayBeActive -> "STARTING"
         else -> "STOPPED"
     }
@@ -1047,7 +1051,7 @@ private fun ControllerControls(
         Text(
             status,
             style = MaterialTheme.typography.labelLarge,
-            color = if (authoritativeRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (runningConfirmed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Bold,
         )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1063,7 +1067,11 @@ private fun ControllerControls(
                         ControlOperation.STARTING -> "Target 1.0 km/h"
                         ControlOperation.CHANGING_SPEED ->
                             "Target %.1f · changing…".format(Locale.ROOT, control.targetSpeedKmh)
-                        else -> "Target %.1f km/h".format(Locale.ROOT, control.targetSpeedKmh)
+                        else -> if (control.targetSpeedSynchronized) {
+                            "Target %.1f km/h".format(Locale.ROOT, control.targetSpeedKmh)
+                        } else {
+                            "Reading current speed…"
+                        }
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

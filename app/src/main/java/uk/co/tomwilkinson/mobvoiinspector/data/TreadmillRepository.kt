@@ -50,6 +50,10 @@ data class ControlUiState(
     val controllerPreparationAttempted: Boolean = false,
     val noResponseStopTransportLatched: Boolean = false,
     val recoveryRequired: Boolean = false,
+    /** Fresh current-session evidence that this app attached while the belt was already moving. */
+    val runningControlRecovered: Boolean = false,
+    /** True only when targetSpeedKmh was established in this GATT session. */
+    val targetSpeedSynchronized: Boolean = false,
 )
 
 class TreadmillRepository(private val context: Context) {
@@ -61,6 +65,8 @@ class TreadmillRepository(private val context: Context) {
     private var stopProcedureActive = false
     @Volatile
     private var stopRequestedAtEpochMs: Long? = null
+    @Volatile
+    private var localStartSequenceAttemptedSessionId: Long? = null
     val logger = BleLogger()
     val scanner = BleScanner(context, logger)
     val connection = BleConnectionManager(context, logger)
@@ -95,6 +101,8 @@ class TreadmillRepository(private val context: Context) {
                         activeOperation = ControlOperation.NONE,
                         physicalStopConfirmationAllowed = motionMayBeActive,
                         recoveryRequired = _controlUiState.value.recoveryRequired || motionMayBeActive,
+                        runningControlRecovered = false,
+                        targetSpeedSynchronized = false,
                         lastMessage = "Connection ended. Never assume the treadmill stopped; use its physical power switch if needed.",
                     )
                 }
@@ -102,6 +110,20 @@ class TreadmillRepository(private val context: Context) {
         }
         scope.launch {
             treadmillState.collect { treadmill ->
+                val recoveredControlMustBeRevoked = _controlUiState.value.runningControlRecovered &&
+                    (treadmill.machineStatusRunState ==
+                        uk.co.tomwilkinson.mobvoiinspector.protocol.TreadmillRunState.STOPPED ||
+                        treadmill.machineStatusRunState ==
+                        uk.co.tomwilkinson.mobvoiinspector.protocol.TreadmillRunState.PAUSED ||
+                        (treadmill.telemetryTimestampEpochMs != null &&
+                            (treadmill.speedKmh ?: 0.0) <= 0.0))
+                if (recoveredControlMustBeRevoked) {
+                    _controlUiState.value = _controlUiState.value.copy(
+                        runningControlRecovered = false,
+                        targetSpeedSynchronized = false,
+                        lastMessage = "Running control paused until fresh motion is confirmed.",
+                    )
+                }
                 if (treadmill.motionDetected ||
                     treadmill.machineStatusRunState ==
                     uk.co.tomwilkinson.mobvoiinspector.protocol.TreadmillRunState.RUNNING
@@ -114,6 +136,7 @@ class TreadmillRepository(private val context: Context) {
                 if (_controlUiState.value.stopAttemptCompleted) {
                     completeStopIfConfirmed(treadmill)
                 }
+                refreshReconnectedRunningControl(treadmill)
             }
         }
         scope.launch {
@@ -126,6 +149,7 @@ class TreadmillRepository(private val context: Context) {
                         lastMessage = "FTMS control permission was lost. If the belt may be moving, use the physical power switch.",
                     )
                 }
+                if (granted) refreshReconnectedRunningControl(treadmillState.value)
             }
         }
         scope.launch {
@@ -149,6 +173,7 @@ class TreadmillRepository(private val context: Context) {
                         noResponseStopTransportLatched = true,
                     )
                 }
+                refreshReconnectedRunningControl(treadmillState.value)
             }
         }
     }
@@ -166,11 +191,9 @@ class TreadmillRepository(private val context: Context) {
         stopIntentLatched = false
         stopProcedureActive = false
         stopRequestedAtEpochMs = null
-        _controlUiState.value = ControlUiState(
-            emergencyStopVisible = motionMayBeActive,
-            physicalStopConfirmationAllowed = motionMayBeActive,
-            recoveryRequired = motionMayBeActive,
-            lastMessage = "Connecting to the treadmill…",
+        localStartSequenceAttemptedSessionId = null
+        _controlUiState.value = ReconnectedRunningControl.beginNewGattSession(
+            _controlUiState.value.copy(emergencyStopVisible = motionMayBeActive),
         )
         connection.connect(device, advertisement?.name)
         return Result.success(Unit)
@@ -230,8 +253,11 @@ class TreadmillRepository(private val context: Context) {
         }
         if (result.isSuccess) {
             _controlUiState.value = _controlUiState.value.copy(
+                controlGranted = ftmsProtocol.controlGranted.value,
+                recoveryRequired = false,
                 lastMessage = "Treadmill ready.",
             )
+            refreshReconnectedRunningControl(treadmillState.value)
         } else {
             _controlUiState.value = _controlUiState.value.copy(
                 recoveryRequired = true,
@@ -258,11 +284,18 @@ class TreadmillRepository(private val context: Context) {
         ) {
             return Result.failure(IllegalStateException("STOP the treadmill before starting a new session."))
         }
+        val treadmill = treadmillState.value
+        if (treadmill.telemetryTimestampEpochMs == null || treadmill.speedKmh != 0.0) {
+            return Result.failure(
+                IllegalStateException("Wait for fresh 0.0 km/h telemetry before starting."),
+            )
+        }
         validateMotorControl(FtmsCommands.HARD_MINIMUM_SPEED_KMH).getOrElse {
             return Result.failure(it)
         }
         stopIntentLatched = false
         stopRequestedAtEpochMs = null
+        localStartSequenceAttemptedSessionId = connection.gattState.value.sessionId
         if (usingCapturedController) {
             _controlUiState.value = _controlUiState.value.copy(noResponseStopTransportLatched = true)
         }
@@ -312,6 +345,8 @@ class TreadmillRepository(private val context: Context) {
         _controlUiState.value = if (result.isSuccess) {
             _controlUiState.value.copy(
                 targetSpeedKmh = FtmsCommands.HARD_MINIMUM_SPEED_KMH,
+                targetSpeedSynchronized = true,
+                runningControlRecovered = false,
                 lastMessage = "Start accepted. Waiting for the treadmill countdown…",
             )
         } else {
@@ -412,6 +447,8 @@ class TreadmillRepository(private val context: Context) {
             physicalStopConfirmationAllowed = false,
             stopAttemptCompleted = false,
             recoveryRequired = disconnected || _controlUiState.value.recoveryRequired,
+            runningControlRecovered = false,
+            targetSpeedSynchronized = false,
             lastMessage = "You confirmed the belt is physically stopped.",
         )
         stopRequestedAtEpochMs = null
@@ -513,9 +550,16 @@ class TreadmillRepository(private val context: Context) {
 
     private suspend fun setSpeedInternal(kmh: Double): Result<Unit> {
         validateMotorControl(kmh).getOrElse { return Result.failure(it) }
-        if (treadmillState.value.machineStatusRunState !=
-            uk.co.tomwilkinson.mobvoiinspector.protocol.TreadmillRunState.RUNNING
-        ) {
+        if (stopIntentLatched || _controlUiState.value.stopAttemptCompleted || stopProcedureActive) {
+            return Result.failure(IllegalStateException("Wait for the treadmill to finish stopping."))
+        }
+        if (!_controlUiState.value.targetSpeedSynchronized) {
+            return Result.failure(IllegalStateException("Wait for the current treadmill speed to be confirmed."))
+        }
+        val runningConfirmed = treadmillState.value.machineStatusRunState ==
+            uk.co.tomwilkinson.mobvoiinspector.protocol.TreadmillRunState.RUNNING ||
+            _controlUiState.value.runningControlRecovered
+        if (!runningConfirmed) {
             return Result.failure(IllegalStateException("Wait until the treadmill reports Running before changing speed."))
         }
         val result = ftmsProtocol.setSpeedWithoutResponse(kmh)
@@ -545,6 +589,8 @@ class TreadmillRepository(private val context: Context) {
             emergencyStopVisible = false,
             physicalStopConfirmationAllowed = false,
             stopAttemptCompleted = false,
+            runningControlRecovered = false,
+            targetSpeedSynchronized = false,
             lastMessage = if (recoveryRequired) {
                 "Stopped. Reconnect before starting again."
             } else {
@@ -557,6 +603,37 @@ class TreadmillRepository(private val context: Context) {
             "STOP_CONFIRMED_BY_STATUS_AND_ZERO_SPEED",
             connection.gattState.value.deviceAddress,
             parsedValue = "Fresh 2ADA stopped status and post-STOP 0.0 km/h telemetry",
+        )
+    }
+
+    private fun refreshReconnectedRunningControl(treadmill: TreadmillState) {
+        val current = _controlUiState.value
+        if (current.runningControlRecovered && current.targetSpeedSynchronized) return
+        val gatt = connection.gattState.value
+        if (gatt.connectionState != GattConnectionState.READY) return
+        val analysis = protocolAnalysis.value
+        val target = ReconnectedRunningControl.recoverableTarget(
+            controllerReady = analysis.productionControllerReady,
+            controlGranted = current.controlGranted && ftmsProtocol.controlGranted.value,
+            recoveryRequired = current.recoveryRequired,
+            localStartAttempted = localStartSequenceAttemptedSessionId == gatt.sessionId,
+            treadmill = treadmill,
+            supportedRange = analysis.supportedSpeedRange,
+            trainingStatusCode = analysis.trainingStatusCode,
+        ) ?: return
+        _controlUiState.value = current.copy(
+            emergencyStopVisible = true,
+            physicalStopConfirmationAllowed = false,
+            runningControlRecovered = true,
+            targetSpeedSynchronized = true,
+            targetSpeedKmh = target,
+            lastMessage = "Reconnected while running. Control restored at %.1f km/h; Start was not sent.".format(target),
+        )
+        logger.log(
+            PacketDirection.LOCAL,
+            "RUNNING_CONTROL_RECOVERED",
+            gatt.deviceAddress,
+            parsedValue = "Fresh Request Control plus current-session running mode and aligned telemetry at %.1f km/h; no Start sent".format(target),
         )
     }
 

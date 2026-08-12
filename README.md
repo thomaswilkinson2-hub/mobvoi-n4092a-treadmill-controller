@@ -12,9 +12,9 @@ An unofficial, safety-conscious Android Bluetooth remote for one verified Mobvoi
 
 ## Current release status
 
-Version **0.4.0 beta** is intentionally fail-closed and currently unlocks motor commands only for the single treadmill fingerprint used during development. It is not a general N4092A controller.
+Version **0.4.1 beta** is intentionally fail-closed and currently unlocks motor commands only for the single treadmill fingerprint used during development. It is not a general N4092A controller.
 
-The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, and stopped state were physically proven on the owner's treadmill. The production ± speed workflow is implemented and automatically tested, but the 1.5/2.0 km/h repeat-Start acceptance run is still listed in [TESTING.md](TESTING.md). For that reason, the GitHub release is a pre-release rather than a stable release.
+The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, and stopped state were physically proven on the owner's treadmill. Version 0.4.1 adds automatically tested recovery for reconnecting while the belt is already running, without automatically sending Start or replaying an old target speed. The supervised reconnect and 1.5/2.0 km/h acceptance runs are still listed in [TESTING.md](TESTING.md). For that reason, the GitHub release is a pre-release rather than a stable release.
 
 ## What it does
 
@@ -22,12 +22,13 @@ The 1.0 km/h Request Control, Start, real running state, STOP, deceleration, and
 - Acquires Bluetooth FTMS control automatically without moving the belt.
 - Starts only after an explicit confirmation and always begins at 1.0 km/h.
 - Increases or decreases the target in the treadmill's reported 0.5 km/h steps, from 1.0 to 6.0 km/h.
+- Re-acquires control after a disconnect while the verified treadmill is already running, then aligns the controls to its freshly observed speed.
 - Keeps STOP available during Starting, Running, speed changes, control ambiguity, and recovery states.
 - Waits for fresh stopped status plus zero-speed telemetry before declaring a normal stop complete.
 - Calculates session time and estimated distance on the phone because the treadmill returned zero for its own counters.
 - Keeps BLE scanning, GATT inspection, packet logging, and JSON export under **Tools**.
 
-There is no Internet permission, account, cloud service, advertising, analytics, background start, scheduled start, or external remote-start intent.
+There is no Internet permission, account, cloud service, advertising, analytics, background start, scheduled start, or external remote-start intent. The app makes a best-effort to keep its Bluetooth connection while it is in the background, but it does not run a foreground service and Android may end the connection or app process. Reconnection recovery is therefore a safety feature, not a promise of an uninterrupted background connection.
 
 ## Exact compatibility
 
@@ -47,8 +48,8 @@ The address is a unique identifier for the development treadmill and is delibera
 
 ## Download and install
 
-1. Open the [v0.4.0 GitHub release](https://github.com/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller/releases/tag/v0.4.0).
-2. Download `mobvoi-n4092a-treadmill-controller-v0.4.0.apk` and `SHA256SUMS.txt`.
+1. Open the [v0.4.1 GitHub release](https://github.com/thomaswilkinson2-hub/mobvoi-n4092a-treadmill-controller/releases/tag/v0.4.1).
+2. Download `mobvoi-n4092a-treadmill-controller-v0.4.1.apk` and `SHA256SUMS.txt`.
 3. On Android, allow your browser or file manager to install unknown apps when prompted, then open the APK.
 4. Android may show a Play Protect warning because this independently distributed app is not from Google Play. Review this repository and checksum before proceeding.
 
@@ -72,7 +73,9 @@ The release notes publish both the APK checksum and signing-certificate SHA-256 
 6. Wait until the app shows **RUNNING** before using **− 0.5** or **+ 0.5**.
 7. Tap **STOP TREADMILL** and wait for the app to confirm stopped status and 0.0 km/h.
 
-If Bluetooth disconnects, a procedure times out, or STOP is not visibly effective, use the treadmill's physical switch immediately. Reconnect before any further Start or speed command.
+If the app is backgrounded, Android may keep the Bluetooth link, but this is best-effort because the app does not use a foreground service. If the link is lost while the treadmill is running, return to the app and reconnect to the same verified device. The app must obtain a fresh Request Control grant, confirm current-session running/manual-mode evidence, and align the displayed target to the freshly observed speed before enabling −/+; it never sends Start or replays the previous target automatically. STOP remains the priority control whenever motion may be active.
+
+If reconnection does not reach the recovered-running state, a procedure times out, or STOP is not visibly effective, use the treadmill's physical switch immediately. Do not stop and restart the belt merely to satisfy the app.
 
 ## Phone-calculated session estimates
 

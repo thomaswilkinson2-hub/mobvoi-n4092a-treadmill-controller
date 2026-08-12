@@ -21,6 +21,8 @@ data class ProtocolAnalysis(
     val featureValueRead: Boolean,
     val supportsTargetSpeed: Boolean?,
     val supportedSpeedRange: SupportedSpeedRange?,
+    /** Current Training Status code read/notified by 2AD3; 0x0D is this unit's active Manual mode. */
+    val trainingStatusCode: Int?,
     val treadmillTelemetrySubscribed: Boolean,
     val machineStatusSubscribed: Boolean,
     val controlPointSubscribed: Boolean,
@@ -87,6 +89,9 @@ object ProtocolDetector {
         val speedRange = speedRangeBytes
             ?.let { runCatching { FtmsParser.parseSupportedSpeedRange(it) }.getOrNull() }
             ?.takeIf { it.minimumKmh > 0.0 && it.maximumKmh >= it.minimumKmh && it.incrementKmh > 0.0 }
+        val trainingStatusCode = ftmsService?.characteristics?.firstOrNull {
+            it.uuid.equals(FtmsUuids.TRAINING_STATUS, true)
+        }?.valueHex?.hexToBytesOrNull()?.getOrNull(1)?.toInt()?.and(0xFF)
         val vendorServices = state.services.map { it.uuid }.filterNot(::isBluetoothSigUuid)
         val vendorCharacteristics = state.services
             .flatMap { it.characteristics }
@@ -205,6 +210,7 @@ object ProtocolDetector {
             featureValueRead = featureBytes != null,
             supportsTargetSpeed = features?.supportsTargetSpeed,
             supportedSpeedRange = speedRange,
+            trainingStatusCode = trainingStatusCode,
             treadmillTelemetrySubscribed = treadmillData?.notificationEnabled == true,
             machineStatusSubscribed = fitnessMachineStatus?.notificationEnabled == true,
             controlPointSubscribed = controlPoint?.notificationEnabled == true,

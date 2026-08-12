@@ -20,12 +20,20 @@ data class RemoteControlPolicy(
         ): RemoteControlPolicy {
             val authoritativeRunning =
                 treadmill.machineStatusRunState == TreadmillRunState.RUNNING
-            val canAdjust = isConnected && controllerReady && authoritativeRunning &&
-                control.controlGranted && !control.operationInProgress && !control.recoveryRequired
+            val runningConfirmed = authoritativeRunning || control.runningControlRecovered
+            val freshMotionTelemetry = treadmill.telemetryTimestampEpochMs != null &&
+                treadmill.motionDetected && (treadmill.speedKmh ?: 0.0) > 0.0
+            val freshStationaryTelemetry = treadmill.telemetryTimestampEpochMs != null &&
+                treadmill.speedKmh == 0.0 && !treadmill.motionDetected
+            val canAdjust = isConnected && controllerReady && runningConfirmed && freshMotionTelemetry &&
+                control.targetSpeedSynchronized && control.controlGranted &&
+                !control.operationInProgress && !control.stopAttemptCompleted &&
+                !control.recoveryRequired
             return RemoteControlPolicy(
                 canStart = isConnected && controllerReady && control.controlGranted &&
                     !control.operationInProgress && !control.recoveryRequired &&
                     !control.emergencyStopVisible && !treadmill.motionDetected &&
+                    !control.runningControlRecovered && freshStationaryTelemetry &&
                     treadmill.machineStatusRunState != TreadmillRunState.RUNNING,
                 canStop = control.emergencyStopVisible && isConnected &&
                     (control.controlGranted || control.noResponseStopTransportLatched),

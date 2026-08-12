@@ -83,6 +83,7 @@ class ProtocolDetectorTest {
         assertTrue(analysis.capturedN4092aControllerReady)
         assertTrue(analysis.productionControllerReady)
         assertFalse(analysis.motorControlReady)
+        assertEquals(0x01, analysis.trainingStatusCode)
         assertEquals(3, analysis.vendorSpecificCharacteristicUuids.size)
     }
 

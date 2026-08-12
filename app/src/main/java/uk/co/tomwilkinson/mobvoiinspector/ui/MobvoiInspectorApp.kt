@@ -191,10 +191,8 @@ fun MobvoiInspectorApp(
                         },
                         onDisconnect = viewModel::disconnect,
                         onStart = viewModel::startAtMinimumSpeed,
-                        onStop = viewModel::stopTreadmill,
                         onIncrease = viewModel::increaseSpeed,
                         onDecrease = viewModel::decreaseSpeed,
-                        onConfirmPhysicalStop = viewModel::confirmPhysicalStop,
                         onShowDiagnostics = { showDiagnostics = true },
                     )
                 } else {
@@ -725,10 +723,8 @@ private fun ControllerScreen(
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
     onStart: () -> Unit,
-    onStop: () -> Unit,
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
-    onConfirmPhysicalStop: () -> Unit,
     onShowDiagnostics: () -> Unit,
 ) {
     val targetDevice = scan.devices.firstOrNull {
@@ -771,7 +767,6 @@ private fun ControllerScreen(
                             control = control,
                             controllerReady = controllerReady,
                             onStart = onStart,
-                            onStop = onStop,
                             onIncrease = onIncrease,
                             onDecrease = onDecrease,
                             onDisconnect = onDisconnect,
@@ -808,7 +803,6 @@ private fun ControllerScreen(
                             control = control,
                             controllerReady = controllerReady,
                             onStart = onStart,
-                            onStop = onStop,
                             onIncrease = onIncrease,
                             onDecrease = onDecrease,
                             onDisconnect = onDisconnect,
@@ -988,7 +982,6 @@ private fun ControllerControls(
     control: ControlUiState,
     controllerReady: Boolean,
     onStart: () -> Unit,
-    onStop: () -> Unit,
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
     onDisconnect: () -> Unit,
@@ -1080,19 +1073,18 @@ private fun ControllerControls(
             }
         }
 
-        Button(
-            onClick = if (motionMayBeActive) onStop else ({ confirmingStart = true }),
-            enabled = if (motionMayBeActive) policy.canStop else policy.canStart,
-            modifier = Modifier.fillMaxWidth().height(72.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (motionMayBeActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            ),
-        ) {
-            Text(
-                if (motionMayBeActive) "STOP TREADMILL" else "START AT 1.0 KM/H",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Black,
-            )
+        if (!motionMayBeActive) {
+            Button(
+                onClick = { confirmingStart = true },
+                enabled = policy.canStart,
+                modifier = Modifier.fillMaxWidth().height(72.dp),
+            ) {
+                Text(
+                    "START AT 1.0 KM/H",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                )
+            }
         }
 
         Row(
